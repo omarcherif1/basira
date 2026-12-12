@@ -19,6 +19,7 @@ import * as Haptics from 'expo-haptics';
 import { ApiError, askAssistant, backendReachable, guideScan, guideTick, type Guide } from './src/api';
 import { GUIDE_MAX_MS, GUIDE_REPEAT_MS, Language, MAX_FRAME_RETRIES } from './src/config';
 import { getFrame, setPhoneCamera } from './src/frame';
+import { fileKb, perfLog } from './src/perf';
 import { runScan } from './src/scan';
 import { isSpeaking, message, say, stopSpeaking } from './src/speech';
 
@@ -83,35 +84,45 @@ export default function App() {
     if (!started || !(await started)) return;
 
     setPhase('thinking');
+    const released = Date.now();
     let guide: Guide | null = null;
     let guideLanguage: Language = 'derja';
     let guideQuestion = '';
     try {
       const [, firstFrame] = await Promise.all([recorder.stop(), getFrame()]);
       const audioUri = recorder.uri;
+      const captureMs = Date.now() - released;
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       Haptics.selectionAsync();
       say(message('looking'));
 
       let frame = firstFrame;
       for (let attempt = 0; ; attempt++) {
+        const sent = Date.now();
         const answer = await askAssistant(frame, audioUri);
+        const requestMs = Date.now() - sent;
+        const perf = {
+          capture_ms: captureMs, request_ms: requestMs, server_ms: answer.latency_ms,
+          network_ms: requestMs - answer.latency_ms, img_kb: fileKb(frame.uri), audio_kb: fileKb(audioUri),
+          attempt, frame_ok: answer.frame_ok,
+        };
+        const logFirstAudio = () => perfLog('ask', { ...perf, first_audio_ms: Date.now() - released });
         // Photo floue ou sombre : on lit le conseil de cadrage, on reprend une photo
         // et on renvoie la même question.
         if (!answer.frame_ok && attempt < MAX_FRAME_RETRIES) {
-          await say(answer.spoken_response, answer.language);
+          await say(answer.spoken_response, answer.language, logFirstAudio);
           frame = await getFrame();
           continue;
         }
         setLastAnswer(answer.display_text ?? answer.spoken_response);
         if (answer.guide) {
           // On laisse finir la phrase (« je te guide, tourne lentement ») avant de commencer.
-          await say(answer.spoken_response, answer.language);
+          await say(answer.spoken_response, answer.language, logFirstAudio);
           guide = answer.guide;
           guideLanguage = answer.language;
           guideQuestion = answer.transcript ?? '';
         } else {
-          say(answer.spoken_response, answer.language);
+          say(answer.spoken_response, answer.language, logFirstAudio);
         }
         break;
       }
@@ -141,7 +152,13 @@ export default function App() {
       setPhase('thinking');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); // « c'est fini »
       say(message('looking'));
+      const sent = Date.now();
       const summary = await guideScan(frames, guide, question, language);
+      const requestMs = Date.now() - sent;
+      perfLog('scan', {
+        views: frames.length, request_ms: requestMs, server_ms: summary.latency_ms,
+        network_ms: requestMs - summary.latency_ms, img_kb: frames.reduce((s, f) => s + fileKb(f.uri), 0),
+      });
       setLastAnswer(summary.display_text ?? summary.spoken_response);
       await say(summary.spoken_response, summary.language);
       setPhase('idle');
@@ -166,7 +183,15 @@ export default function App() {
         break;
       }
       try {
-        const tick = await guideTick(await getFrame(0.3), guide, language);
+        const t0 = Date.now();
+        const frame = await getFrame(0.3);
+        const t1 = Date.now();
+        const tick = await guideTick(frame, guide, language);
+        const t2 = Date.now();
+        perfLog('tick', {
+          capture_ms: t1 - t0, request_ms: t2 - t1, server_ms: tick.latency_ms,
+          network_ms: t2 - t1 - tick.latency_ms, camera_to_result_ms: t2 - t0, img_kb: fileKb(frame.uri), event: tick.event,
+        });
         if (!guiding.current) break;
         failures = 0;
         if (tick.event === 'arrived') {

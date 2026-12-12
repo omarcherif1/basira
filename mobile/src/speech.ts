@@ -7,11 +7,13 @@ const VOICE_LANGUAGE: Record<Language, string> = { derja: 'ar', ar: 'ar', fr: 'f
 
 // Coupe ce qui est en cours, puis parle. La promesse se résout quand la phrase est finie
 // (ou interrompue), pour pouvoir enchaîner.
-export async function say(text: string, language: Language = PREFERRED_LANGUAGE): Promise<void> {
+// onStart : appelé quand le son commence vraiment (mesure du « temps jusqu'au premier son »).
+export async function say(text: string, language: Language = PREFERRED_LANGUAGE, onStart?: () => void): Promise<void> {
   await Speech.stop();
   return new Promise((resolve) => {
     Speech.speak(text, {
       language: VOICE_LANGUAGE[language],
+      onStart,
       onDone: () => resolve(),
       onStopped: () => resolve(),
       onError: () => resolve(),

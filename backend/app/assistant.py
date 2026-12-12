@@ -120,7 +120,7 @@ def run_scan(imgs: list[np.ndarray], question: str, target: str, name: str,
         # Même liste que /api/guide/tick : le détecteur garde son vocabulaire en cache pour la suite.
         labels = [target] + [label for label in OBSTACLES if label != target]
         for i, img in enumerate(imgs):
-            hits = [d["confidence"] for d in detector.detect(img, labels) if d["label"] == target]
+            hits = [d["confidence"] for d in detector.detect(img, labels, steps) if d["label"] == target]
             best[i] = max(hits, default=0.0)
     except ImportError:
         log.warning("Détecteur absent : tour de la salle analysé par le VLM seul")

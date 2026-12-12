@@ -2,6 +2,7 @@
 
     .venv/Scripts/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 """
+import json
 import logging
 import re
 import threading
@@ -64,6 +65,15 @@ def _ms(start: float) -> int:
     return round((time.perf_counter() - start) * 1000)
 
 
+def log_perf(route: str, steps: dict[str, int], total_ms: int, **info):
+    """Une ligne de mesure par requête, structurée (JSON), sans aucun contenu (ni image, ni texte).
+
+    Les clés de `steps` sont en ms : decode, frame, stt, vlm, yolo, yolo_vocab, detect.
+    """
+    record = {"route": route, "ts": round(time.time(), 3), "total_ms": total_ms, **steps, **info}
+    log.info("perf %s", json.dumps(record, ensure_ascii=False))
+
+
 def read_image(image: UploadFile) -> bytes:
     """Lit l'image en mémoire (jamais écrite sur disque) et vérifie que c'est un JPEG ou un PNG."""
     data = image.file.read()
@@ -94,7 +104,8 @@ def assistant_ask(
     steps: dict[str, int] = {}
 
     t = time.perf_counter()
-    img = decode_image(read_image(image))
+    raw = read_image(image)
+    img = decode_image(raw)
     if img is None:
         raise HTTPException(422, "Image illisible.")
     if not isinstance(audio, ReceivedFile):
@@ -122,9 +133,10 @@ def assistant_ask(
         threading.Thread(target=_prepare_detector, args=(labels,), daemon=True).start()
     response.latency_steps = steps
     response.latency_ms = _ms(start)
-    log.info("ask intent=%s lang=%s source=%s frame=%s(blur=%.0f lum=%.0f) steps=%s total=%dms%s",
-             response.intent, response.language, camera_source, check.problem or "ok", check.blur_score,
-             check.brightness, steps, response.latency_ms, " (maquette)" if config.MOCK_MODE else "")
+    log_perf("ask", steps, response.latency_ms, intent=response.intent, lang=response.language, source=camera_source,
+             frame=check.problem or "ok", blur=round(check.blur_score), lum=round(check.brightness),
+             img_kb=len(raw) // 1024, img_px=f"{img.shape[1]}x{img.shape[0]}", audio_kb=len(audio_bytes) // 1024,
+             guide=bool(response.guide), mock=config.MOCK_MODE)
     return response
 
 
@@ -163,7 +175,8 @@ def guide_scan(
         response = run_scan(imgs, question, target, name.strip()[:40], language, camera_source, steps)
     response.latency_steps = steps
     response.latency_ms = _ms(start)
-    log.info("scan views=%d guide=%s steps=%s total=%dms", len(imgs), bool(response.guide), steps, response.latency_ms)
+    log_perf("scan", steps, response.latency_ms, views=len(imgs), guide=bool(response.guide),
+             img_px=f"{imgs[0].shape[1]}x{imgs[0].shape[0]}")
     return response
 
 
@@ -192,17 +205,22 @@ def guide_tick(
     target = target.strip().lower()
     if not re.fullmatch(r"[a-z][a-z \-]{0,39}", target):
         raise HTTPException(422, "Cible invalide : un nom anglais simple, ex. 'door'.")
-    img = decode_image(read_image(image))
+    steps: dict[str, int] = {}
+    t = time.perf_counter()
+    raw = read_image(image)
+    img = decode_image(raw)
     if img is None:
         raise HTTPException(422, "Image illisible.")
+    steps["decode"] = _ms(t)
 
     try:
         from app import detector
         labels = [target] + [label for label in OBSTACLES if label != target]
-        detections = detector.detect(img, labels)
+        detections = detector.detect(img, labels, steps)
     except ImportError:
         raise HTTPException(503, "Détecteur non installé sur le serveur (voir requirements.txt).")
     response = guide_step(detections, target, name.strip()[:40], language)
     response.latency_ms = _ms(start)
-    log.info("guide target=%s event=%s source=%s total=%dms", target, response.event, camera_source, response.latency_ms)
+    log_perf("tick", steps, response.latency_ms, event=response.event, source=camera_source,
+             img_kb=len(raw) // 1024, img_px=f"{img.shape[1]}x{img.shape[0]}", detections=len(detections))
     return response

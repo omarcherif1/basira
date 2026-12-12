@@ -35,7 +35,7 @@ def _load():
     return _model
 
 
-def detect(img: np.ndarray, labels: list[str]) -> list[dict]:
+def detect(img: np.ndarray, labels: list[str], steps: dict[str, int] | None = None) -> list[dict]:
     """Cherche `labels` (noms anglais) dans l'image.
 
     Renvoie une liste de {label, confidence, x, size} : x = centre horizontal (0 = gauche, 1 = droite),
@@ -45,9 +45,15 @@ def detect(img: np.ndarray, labels: list[str]) -> list[dict]:
     with _lock:
         model = _load()
         if labels != _classes:
-            model.set_classes(labels)  # calcule les embeddings texte (rapide, mis en cache par l'appelant)
+            t = time.perf_counter()
+            model.set_classes(labels)  # embeddings texte : ~2 s, seulement quand la cible change
             _classes = list(labels)
+            if steps is not None:
+                steps["yolo_vocab"] = steps.get("yolo_vocab", 0) + round((time.perf_counter() - t) * 1000)
+        t = time.perf_counter()
         result = model.predict(img, conf=MIN_CONFIDENCE, verbose=False, retina_masks=False)[0]
+        if steps is not None:
+            steps["yolo"] = steps.get("yolo", 0) + round((time.perf_counter() - t) * 1000)
 
     h, w = img.shape[:2]
     detections = []
