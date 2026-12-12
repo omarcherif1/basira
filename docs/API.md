@@ -70,7 +70,8 @@ curl http://localhost:8000/api/assistant/ask \
   "hazard": null,
   "privacy_mode": false,
   "uncertainty": null,
-  "spoken_response": "3andek 30 dinar: 20 w 10.",
+  "spoken_response": "عندك 30 دينار: 20 و10.",
+  "display_text": "3andek 30 dinar: 20 w 10.",
   "latency_ms": 1
 }
 ```
@@ -79,8 +80,9 @@ curl http://localhost:8000/api/assistant/ask \
 
 | Champ | Type | Ce que le mobile en fait |
 |---|---|---|
-| `spoken_response` | texte | **Le lire à voix haute.** Toujours présent, 2 phrases max. |
-| `frame_ok` / `frame_hint` | bool / texte | Si `frame_ok` est `false`, `frame_hint` est la consigne de cadrage (déjà copiée dans `spoken_response`) : la lire, puis reprendre une photo. |
+| `spoken_response` | texte | **Le lire à voix haute.** Toujours présent, 2 phrases max. En derja et en arabe, il est écrit **en lettres arabes** (pour la voix arabe d'Android). |
+| `display_text` | texte ou null | **L'afficher à l'écran** : arabizi pour la derja, texte français pour le français. S'il est null (arabe), afficher `spoken_response`. |
+| `frame_ok` / `frame_hint` | bool / texte | Si `frame_ok` est `false`, `frame_hint` est la consigne de cadrage (déjà copiée dans `spoken_response`) : lire `spoken_response`, puis reprendre une photo. |
 | `intent` | texte | `describe`, `read_text`, `money`, `find_object`, `place`, `hazard`, `question` |
 | `transcript` | texte ou null | Ce que le backend a compris de l'audio (utile pour déboguer). |
 | `objects[]` | liste | `label`, `personal_name` (objet personnel ou null), `clock_position` (9, 10, 11, 12, 1, 2 ou 3 ; 12 = devant), `proximity` (`very_near`, `near`, `far`), `confidence` (0 à 1) |
@@ -93,20 +95,22 @@ curl http://localhost:8000/api/assistant/ask \
 
 #### Tester tous les cas en mode maquette
 
-La maquette choisit son scénario d'après des mots-clés dans la question :
+La maquette choisit son scénario d'après des mots-clés dans la question. Ces mots-clés n'existent **que dans la maquette** : le vrai backend comprend n'importe quelle question.
 
-| Question | `intent` | Réponse (derja) |
+La colonne de droite montre le `display_text` (arabizi) ; `spoken_response` contient la même phrase en lettres arabes.
+
+| Question | `intent` | `display_text` (derja) |
 |---|---|---|
 | *(aucune)* ou `wasfli` | `describe` | « Fama tawla 3la sa3a 12, 9riba. Fama korsi fergha 3la sa3a 2, 9rib. » |
 | `a9ra` / `lis` | `read_text` | « Mektoub « Toilettes Hommes / رجال ». … » + incertitude |
-| `chhal 3andi flous` | `money` | « 3andek 30 dinar: 20 w 10. » |
+| `chhal 3andi flous` | `money` | « 3andek 30 dinar: 20 w 10. » (lu : « عندك 30 دينار: 20 و10. ») |
 | `win sakchi` | `find_object` | « Sakchi 3la sa3a 2, b3id chwaya. » |
 | `wasfli el blasa` | `place` | « Enti f 9a3a twila, el beb 3la sa3a 9. … » |
-| `fama 7aja 9oddemi` | `hazard` | « Rod balek! 7aja fel 9a3a 3la sa3a 12, 9rib barcha. » + `hazard` rempli |
+| `fama 7aja 9oddemi` | `hazard` | « Rod balek! 7aja fel 9a3a 3la sa3a 12, 9riba barcha. » + `hazard` rempli |
 | toute autre question | `question` | Réponse avec incertitude |
 | contient `#flou` | — | `frame_ok: false`, consigne « Ma t7arrekch, n3awed nsawwer. » |
 
-Avec `language=fr` ou `language=ar`, les mêmes scénarios répondent en français ou en arabe. Avec un fichier audio et sans question, la maquette fait comme si l'utilisateur avait dit « wasfli chnowa fama ».
+Avec `language=fr` ou `language=ar`, les mêmes scénarios répondent en français ou en arabe. Avec un fichier audio et sans question, la maquette fait comme si l'utilisateur avait dit « وصفلي شنوة فما ».
 
 ### POST /api/context/tick (P1, squelette)
 
@@ -143,7 +147,7 @@ form.append("camera_source", "phone");
 
 const res = await fetch(`${API_URL}/api/assistant/ask`, { method: "POST", body: form });
 const data = await res.json();
-// lire data.spoken_response
+// lire data.spoken_response, afficher data.display_text ?? data.spoken_response
 ```
 
 Ne pas fixer l'en-tête `Content-Type` à la main : `fetch` ajoute lui-même la délimitation (boundary) du multipart.

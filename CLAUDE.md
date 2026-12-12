@@ -15,6 +15,7 @@ Assistant visuel **vocal** pour personnes aveugles et malvoyantes en Tunisie. Tr
 - **Pas de lunettes physiques.** Le module de connexion est développé et testé contre `glasses-sim/` (webcam du portable). Si aucune image n'arrive pendant **3 s**, l'appli bascule sur la caméra du téléphone avec l'annonce vocale « Lunettes introuvables, j'utilise le téléphone ». Elle retente toutes les 30 s et revient sur les lunettes avec une annonce. Ne jamais prétendre avoir des lunettes physiques.
 - **Interaction 100 % vocale**, derja tunisienne par défaut, arabe et français aussi. On répond dans la langue de la question. Un seul geste à l'écran : appui long n'importe où pour parler.
 - **Assistant généraliste :** aucun lieu, objet ou scénario codé en dur. Salle de formation, toilettes, distributeur et billets ne sont que des exemples : on utilise des prompts et des agents génériques.
+- **Mode maquette :** sans `VLM_API_KEY`, le backend renvoie des réponses factices (`backend/app/mock.py`). Les mots-clés et scénarios de `mock.py` ne servent **qu'à la maquette** : ne jamais les réutiliser ni s'en inspirer dans la vraie logique, qui reste générique.
 - **Pas de modes à choisir.** Le **Context Agent** décide seul selon ce que voit la caméra (ordre de priorité : confidentialité > danger > réponse à une question > nouveau lieu). La voix sert à poser des questions et à forcer le mode secret.
 - **Mode secret :** caméra en pause pendant la saisie d'un code, aucune image capturée, envoyée ou stockée. Aucun code, solde ou numéro de carte n'est jamais stocké ni journalisé.
 
@@ -26,6 +27,7 @@ Assistant visuel **vocal** pour personnes aveugles et malvoyantes en Tunisie. Tr
 4. **Personnes jamais décrites** (ni âge, ni apparence, ni identité) : dire seulement « une personne » ou « une chaise occupée ».
 5. **Incertitude toujours annoncée** sous le seuil de confiance.
 6. Code, carte bancaire, pièce d'identité : ne lire aucun numéro, signaler « information sensible ».
+7. **Écriture :** `spoken_response` (lu par la voix arabe d'Android) écrit la derja **en lettres arabes**, jamais en arabizi. Le champ optionnel `display_text` sert à l'écran : arabizi pour la derja, texte français pour le français, `null` pour l'arabe (le mobile affiche alors `spoken_response`).
 
 Le prompt de base de référence se trouve dans la section 6 de `docs/workflow.md` (à placer dans `backend/agents/prompts.py`).
 

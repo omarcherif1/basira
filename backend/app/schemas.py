@@ -56,7 +56,12 @@ class BasiraResponse(BaseModel):
     hazard: Hazard | None = None
     privacy_mode: bool = False
     uncertainty: str | None = Field(None, description="Raison de l'incertitude, déjà intégrée à spoken_response")
-    spoken_response: str | None = Field(None, description="Phrase à lire à voix haute (2 phrases max)")
+    spoken_response: str | None = Field(
+        None, description="Phrase à lire à voix haute (2 phrases max). Derja et arabe : en lettres arabes, pour la voix arabe d'Android."
+    )
+    display_text: str | None = Field(
+        None, description="Texte pour l'écran : arabizi (derja) ou français. Si null, afficher spoken_response."
+    )
     latency_ms: int = 0
 
 
