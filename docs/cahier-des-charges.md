@@ -757,7 +757,6 @@ Les étapes 1 à 6 illustrent les trois utilités clés (**[A]** sécurité, **[
 
 | **Étape** | **Action** | **Ce que le jury voit et entend** |
 |---|---|---|
-| 0. Démarrage | Le simulateur de lunettes tourne : « Lunettes connectées ». On l'arrête. | « Lunettes introuvables, j'utilise le téléphone » : bascule automatique sans interruption |
 | 1. Salle de formation [B] | « Wasfli el blasa » en balayant la salle (première photo floue) | « Ne bouge pas, je reprends », puis forme de la salle, formateur à 12 heures, chaise libre à 2 heures |
 | 2. Danger au sol [A] | Un membre de l'équipe pose un sac sur le passage ; « Fama 7aja 9oddemi ? » | Alerte prioritaire « Rod balek ! 7aja fel 9a3a 3la sa3a 12, 9rib barcha » + vibration forte |
 | 3. Toilettes [B] | Photo du panneau bilingue puis d'une photo de toilettes (préparée) | Lecture « Toilettes Hommes / رجال » puis lavabo, savon et sèche-mains en heures d'horloge |
@@ -844,6 +843,9 @@ Le pitch s'articule autour de trois promesses : **« Ne plus tomber. Ne plus att
 
 ### 16.2. Perspectives d'évolution
 
+> **Décision du 12 décembre :** pour tenir le gel des fonctionnalités, les éléments suivants sortent du prototype et deviennent des perspectives présentées dans le pitch : connexion aux lunettes et bascule automatique (étape 0 de la démo retirée), entraînement de YOLO sur les billets (le prototype reconnaît les billets avec le modèle vision-langage, chiffres mesurés à l'appui), « Mes objets », mémoire des observations, Depth Anything V2, mode hors ligne, orchestrateur LangGraph.
+
+- Connexion aux lunettes Wi-Fi (simulateur, bascule automatique sur le téléphone en moins de 3 s, retour automatique).
 - Fabrication d'un premier prototype de lunettes (monture + module caméra + batterie + écouteur à conduction osseuse).
 - Reconnaissance des pièces de monnaie.
 - Bouton d'urgence : envoi de la position à un proche après une chute.

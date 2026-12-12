@@ -12,7 +12,7 @@ Sources de vérité, à relire en cas de doute :
 Assistant visuel **vocal** pour personnes aveugles et malvoyantes en Tunisie. Trois utilités : **sécurité** (alertes d'obstacles), **autonomie** (comprendre n'importe quel lieu), **confidentialité** (mode secret).
 
 - **Produit cible :** lunettes connectées avec caméra Wi-Fi (`GET /capture` → JPEG, `GET /status` → JSON).
-- **Pas de lunettes physiques.** Le module de connexion est développé et testé contre `glasses-sim/` (webcam du portable). Si aucune image n'arrive pendant **3 s**, l'appli bascule sur la caméra du téléphone avec l'annonce vocale « Lunettes introuvables, j'utilise le téléphone ». Elle retente toutes les 30 s et revient sur les lunettes avec une annonce. Ne jamais prétendre avoir des lunettes physiques.
+- **Décision du 12/12 : les lunettes sont une PERSPECTIVE.** Ni simulateur ni bascule pour le hackathon ; l'étape 0 de la démo est retirée. Le prototype utilise uniquement la caméra du téléphone. Ne jamais prétendre avoir des lunettes physiques, et ne pas travailler sur `glasses-sim/` sans nouvelle décision.
 - **Interaction 100 % vocale**, derja tunisienne par défaut, arabe et français aussi. On répond dans la langue de la question. Un seul geste à l'écran : appui long n'importe où pour parler.
 - **Assistant généraliste :** aucun lieu, objet ou scénario codé en dur. Salle de formation, toilettes, distributeur et billets ne sont que des exemples : on utilise des prompts et des agents génériques.
 - **Mode maquette :** sans `VLM_API_KEY`, le backend renvoie des réponses factices (`backend/app/mock.py`). Les mots-clés et scénarios de `mock.py` ne servent **qu'à la maquette** : ne jamais les réutiliser ni s'en inspirer dans la vraie logique, qui reste générique.
@@ -55,7 +55,8 @@ Le prompt de base de référence se trouve dans la section 6 de `docs/workflow.m
 ## Priorités (strictes)
 
 - **P0 :** interaction vocale multilingue, guidage au cadrage (flou, sombre, coupé), description de scène + Mode Lieu, lecture de texte arabe/français, reconnaissance des billets en dinars.
-- **P1 :** connexion lunettes + bascule automatique, Context Agent, Mode Sécurité, mode confidentiel, heures d'horloge + son stéréo + vibrations, « Mes objets », mémoire.
+- **P1 :** Context Agent, Mode Sécurité, mode confidentiel, heures d'horloge + son stéréo + vibrations, « Mes objets », mémoire.
+- **Perspectives (hors hackathon) :** lunettes connectées + bascule, entraînement YOLO sur les billets, « Mes objets », mémoire, Depth Anything, hors ligne, orchestrateur LangGraph.
 - **P2 :** profondeur détaillée, hors ligne (TFLite), préférences avancées.
 
 **Jamais de P1 tant que le P0 ne marche pas de bout en bout sur le téléphone.** Premier jalon : question vocale → photo → description → réponse vocale.
