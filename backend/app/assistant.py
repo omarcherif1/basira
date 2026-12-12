@@ -65,7 +65,8 @@ _LANGUAGES = typing.get_args(Language)
 
 _LATIN = re.compile(r"[A-Za-zÀ-ÿ]")
 # Suite de mots latins (« Salle de formation n° 3 ») : gardée ou retirée d'un bloc.
-_LATIN_WORD = re.compile(r"[«\"']?[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9'’\-.°]*(?:\s+[A-Za-zÀ-ÿ0-9'’\-.°]+)*[»\"']?")
+# Le « و » qui la précède (« خروج و SORTIE ») part avec elle.
+_LATIN_WORD = re.compile(r"(?:(?<=\s)و\s+)?[«\"']?[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9'’\-.°]*(?:\s+[A-Za-zÀ-ÿ0-9'’\-.°]+)*[»\"']?")
 _ARABIC = re.compile(r"[\u0600-\u06FF]")
 
 
@@ -88,6 +89,7 @@ def arabic_letters_only(text: str, language: str) -> str:
     if cleaned == text:
         return text
     cleaned = re.sub(r"\s+([،,.!?؟…:])", r"\1", cleaned)
+    cleaned = re.sub(r"([،,.!?؟…:])(?:\s*[،,.!?؟…:])+", r"\1", cleaned)  # « التطبيق. . » -> « التطبيق. »
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     if not _ARABIC.search(cleaned):
         return text

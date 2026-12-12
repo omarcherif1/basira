@@ -32,6 +32,7 @@ import cv2  # noqa: E402
 import httpx  # noqa: E402
 
 from app import config, prefetch, vlm  # noqa: E402
+from app.assistant import arabic_letters_only  # noqa: E402
 from app.frame import resize_for_vlm  # noqa: E402
 from app.router import normalize  # noqa: E402
 
@@ -125,10 +126,11 @@ def run_one(case: dict, variant: dict, counter: TokenCounter) -> dict:
     except Exception as exc:  # quota, délai… : noté dans le tableau
         answer, error = {"spoken": ""}, type(exc).__name__
     total = time.perf_counter() - start
-    spoken = answer.get("spoken") or ""
+    raw = answer.get("spoken") or ""
+    spoken = arabic_letters_only(raw, answer.get("language") or "derja")  # ce que la voix lit vraiment
     return {"first_ms": round((first[0] - start) * 1000) if first else None, "total_ms": round(total * 1000),
             "tokens_in": counter.prompt, "tokens_out": counter.completion, "spoken": spoken,
-            "display": answer.get("display"), "error": error,
+            "display": answer.get("display"), "raw": raw if raw != spoken else None, "error": error,
             **score(spoken, case)}
 
 
@@ -168,7 +170,7 @@ def main():
                         f"phrases={r['sentences']} heures={r['clocks']} ok={r['clock_ok']} lu={r['read']}"
                 print(f"[{variant['name']:32}] {case['name']:20} 1re phrase {r['first_ms']} ms, total {r['total_ms']} ms,"
                       f" {r['tokens_in']}+{r['tokens_out']} tokens {r['error'] or ''}\n    {flags}\n    « {r['spoken']} »"
-                      f"\n    écran : « {r['display']} »")
+                      f"\n    écran : « {r['display']} »" + (f"\n    brut (avant filet) : « {r['raw']} »" if r["raw"] else ""))
                 # Rester sous le quota par minute (les tokens de la réponse comptent aussi).
                 time.sleep((r["tokens_in"] + r["tokens_out"]) / TOKENS_PER_MIN * 60 if not r["error"] else 30)
 
