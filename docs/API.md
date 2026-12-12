@@ -1,4 +1,4 @@
-# API Basira — v0.3
+# API Basira — v0.4
 
 Contrat entre le mobile et le backend. Les schémas de référence sont dans [backend/app/schemas.py](../backend/app/schemas.py) : toute modification doit être reportée ici.
 
@@ -26,6 +26,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir 
 |---|---|---|
 | GET | `/api/health` | ✅ |
 | POST | `/api/assistant/ask` | ✅ maquette + réel (VLM, Whisper, Frame Agent) |
+| POST | `/api/assistant/ask/stream` | ✅ même chose, réponse phrase par phrase (utilisée par l'appli) |
 | POST | `/api/guide/tick` | ✅ guidage temps réel (détecteur local YOLOE, sans quota) |
 | POST | `/api/context/tick` | 🟡 squelette (P1), renvoie toujours `event: "none"` |
 
@@ -120,6 +121,27 @@ La colonne de droite montre le `display_text` (arabizi) ; `spoken_response` cont
 | contient `#flou` | — | `frame_ok: false`, consigne « Ma t7arrekch, n3awed nsawwer. » |
 
 Avec `language=fr` ou `language=ar`, les mêmes scénarios répondent en français ou en arabe. Avec un fichier audio et sans question, la maquette fait comme si l'utilisateur avait dit « وصفلي شنوة فما ».
+
+### POST /api/assistant/ask/stream
+
+Mêmes champs que `/api/assistant/ask`, mais la réponse arrive **en flux** (`application/x-ndjson`, une ligne JSON par événement) pour que la voix commence dès la première phrase. `/api/assistant/ask` ne change pas : les clients sans streaming continuent de l'utiliser.
+
+| Événement | Contenu | Quand |
+|---|---|---|
+| `{"type": "sentence", "text": "...", "language": "derja"}` | Une phrase de `spoken_response`, à lire tout de suite (les suivantes se mettent à la file) | Dès qu'elle est complète dans la sortie du modèle |
+| `{"type": "final", "response": {...}}` | La réponse complète, exactement comme `/api/assistant/ask` | À la fin |
+| `{"type": "error"}` | Échec inattendu côté serveur | À la place de `final` |
+
+- Sans aucun `sentence` (image floue ou sombre, audio non compris, maquette, échec du modèle), lire `final.response.spoken_response`.
+- Les phrases mises bout à bout donnent `spoken_response` (aux espaces près).
+- Les erreurs d'entrée (image absente, illisible, trop lourde) renvoient toujours un code HTTP 4xx **avant** le flux.
+- `latency_steps.first_sentence` : ms entre la réception de la requête et la première phrase prête.
+
+```bash
+curl -N -X POST http://localhost:8000/api/assistant/ask/stream -F "image=@photo.jpg" -F "question=<question.txt" -F "language=derja"
+```
+
+Comparer avec `/ask` (temps jusqu'à la première phrase) : `backend/.venv/Scripts/python -X utf8 tests/test_stream.py`.
 
 ### POST /api/guide/tick
 

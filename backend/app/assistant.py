@@ -5,6 +5,7 @@ La qualité de l'image a déjà été vérifiée par le Frame Agent dans main.py
 import logging
 import time
 import typing
+from collections.abc import Callable
 
 import numpy as np
 from pydantic import ValidationError
@@ -49,7 +50,9 @@ def _valid(model, data):
 
 
 def run_ask(img: np.ndarray, audio: bytes, audio_name: str, question: str | None,
-            language: str, camera_source: str, steps: dict[str, int]) -> AskResponse:
+            language: str, camera_source: str, steps: dict[str, int],
+            on_sentence: Callable[[str, str], None] | None = None) -> AskResponse:
+    """on_sentence : si fourni, chaque phrase de la réponse lui est transmise dès qu'elle est prête."""
     base = dict(language=language, camera_source=camera_source, latency_steps=steps)
 
     # 1. Reconnaissance vocale, seulement si audio et pas de question texte
@@ -72,7 +75,7 @@ def run_ask(img: np.ndarray, audio: bytes, audio_name: str, question: str | None
     # 2. Modèle vision-langage (image réduite à 1024 px)
     t = time.perf_counter()
     try:
-        answer = ask_vlm(resize_for_vlm(img, config.VLM_IMAGE_SIZE), transcript, language)
+        answer = ask_vlm(resize_for_vlm(img, config.VLM_IMAGE_SIZE), transcript, language, on_sentence=on_sentence)
     except Exception as exc:
         log.error("VLM en échec : %s", exc)
         steps["vlm"] = _ms(t)

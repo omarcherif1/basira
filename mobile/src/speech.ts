@@ -12,6 +12,13 @@ const VOICE_LANGUAGE: Record<Language, string> = { derja: 'ar', ar: 'ar', fr: 'f
 // Le son d'attente continue jusqu'à ce que la voix démarre, puis s'arrête.
 export async function say(text: string, language: Language = PREFERRED_LANGUAGE, onStart?: () => void): Promise<void> {
   await Speech.stop();
+  return sayNext(text, language, onStart);
+}
+
+// Ajoute une phrase à la suite de ce qui est en train d'être dit, sans le couper
+// (réponse en streaming : la 2e phrase arrive pendant que la 1re est lue).
+// La promesse se résout quand CETTE phrase est finie (ou que la voix a été coupée).
+export function sayNext(text: string, language: Language, onStart?: () => void): Promise<void> {
   return new Promise((resolve) => {
     const end = () => {
       stopWaiting();

@@ -16,12 +16,12 @@ import {
 } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 
-import { ApiError, askAssistant, backendReachable, guideScan, guideTick, type Guide } from './src/api';
+import { ApiError, askAssistantStream, backendReachable, guideScan, guideTick, type Guide } from './src/api';
 import { GUIDE_MAX_MS, GUIDE_REPEAT_MS, Language, MAX_FRAME_RETRIES } from './src/config';
 import { getFrame, setPhoneCamera } from './src/frame';
 import { fileKb, perfLog } from './src/perf';
 import { runScan } from './src/scan';
-import { isSpeaking, message, say, stopSpeaking } from './src/speech';
+import { isSpeaking, message, say, sayNext, stopSpeaking } from './src/speech';
 import { startWaiting, stopWaiting } from './src/waiting';
 
 // Mono et 64 kb/s : largement suffisant pour la voix, fichier deux fois plus léger.
@@ -40,6 +40,7 @@ export default function App() {
   const guiding = useRef(false); // passe à false pour arrêter la boucle de guidage
   const scanning = useRef(false); // passe à false pour finir le tour de la salle (tap)
   const scanStartedAt = useRef(0);
+  const answering = useRef<AbortController | null>(null); // réponse en cours (flux), à couper si besoin
 
   function setPhase(next: Phase) {
     phaseRef.current = next;
@@ -60,14 +61,14 @@ export default function App() {
   }, []);
 
   async function startListening(): Promise<boolean> {
-    // Une nouvelle question interrompt le guidage en cours.
+    // Une nouvelle question interrompt le guidage ou la réponse en cours.
     if (phaseRef.current === 'guiding') guiding.current = false;
+    else if (answering.current) answering.current.abort();
     else if (phaseRef.current !== 'idle') return false;
     setPhase('listening');
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
-      stopWaiting();
-      await stopSpeaking();
+      await interruptAnswer();
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       recorder.record();
@@ -93,6 +94,7 @@ export default function App() {
     let guideQuestion = '';
     let stopMs = -1;
     let firstSoundMs = -1;
+    let abort: AbortController | null = null;
     try {
       // Le son d'attente part dès que le micro est coupé (pour ne pas l'enregistrer),
       // pendant que la photo se prend en parallèle.
@@ -106,22 +108,49 @@ export default function App() {
       const audioUri = recorder.uri;
       const captureMs = Date.now() - released;
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      // À partir d'ici, un nouvel appui long ou un tap coupe la réponse (voir interruptAnswer).
+      const ctrl = new AbortController();
+      abort = ctrl;
+      answering.current = ctrl;
 
       let frame = firstFrame;
       for (let attempt = 0; ; attempt++) {
         const sent = Date.now();
-        const answer = await askAssistant(frame, audioUri);
-        const requestMs = Date.now() - sent;
-        const perf = {
-          capture_ms: captureMs, request_ms: requestMs, server_ms: answer.latency_ms,
-          network_ms: requestMs - answer.latency_ms, img_kb: fileKb(frame.uri), audio_kb: fileKb(audioUri),
-          attempt, frame_ok: answer.frame_ok, recorder_stop_ms: stopMs, first_sound_ms: firstSoundMs,
+        const perf: Record<string, string | number | boolean> = {
+          capture_ms: captureMs, img_kb: fileKb(frame.uri), audio_kb: fileKb(audioUri), attempt,
+          recorder_stop_ms: stopMs, first_sound_ms: firstSoundMs, stream: true,
         };
-        const logFirstAudio = () => perfLog('ask', { ...perf, first_audio_ms: Date.now() - released });
+        // Une ligne [perf] quand on a les deux : le début de la voix et la réponse complète.
+        let missing = 2;
+        const logWhenComplete = () => --missing === 0 && perfLog('ask', perf);
+        const onFirstAudio = () => {
+          perf.first_audio_ms = Date.now() - released;
+          logWhenComplete();
+        };
+
+        // Chaque phrase est lue dès qu'elle arrive ; les suivantes se mettent à la file.
+        let sentences = 0;
+        let speech: Promise<void> = Promise.resolve();
+        const answer = await askAssistantStream(frame, audioUri, (text, language) => {
+          if (ctrl.signal.aborted) return; // réponse coupée : plus rien ne doit être lu
+          const first = sentences++ === 0;
+          if (first) perf.first_sentence_ms = Date.now() - released;
+          speech = sayNext(text, language, first ? onFirstAudio : undefined);
+        }, ctrl.signal);
+        const requestMs = Date.now() - sent;
+        Object.assign(perf, {
+          request_ms: requestMs, server_ms: answer.latency_ms, network_ms: requestMs - answer.latency_ms,
+          frame_ok: answer.frame_ok, sentences,
+        });
+        logWhenComplete();
+        // Pas de phrase en flux (image floue, audio non compris…) : on lit la réponse complète.
+        if (sentences === 0) speech = say(answer.spoken_response, answer.language, onFirstAudio);
+
         // Photo floue ou sombre : on lit le conseil de cadrage, on reprend une photo
         // et on renvoie la même question.
         if (!answer.frame_ok && attempt < MAX_FRAME_RETRIES) {
-          await say(answer.spoken_response, answer.language, logFirstAudio);
+          await speech;
+          if (ctrl.signal.aborted) return;
           startWaiting();
           frame = await getFrame();
           continue;
@@ -129,16 +158,15 @@ export default function App() {
         setLastAnswer(answer.display_text ?? answer.spoken_response);
         if (answer.guide) {
           // On laisse finir la phrase (« je te guide, tourne lentement ») avant de commencer.
-          await say(answer.spoken_response, answer.language, logFirstAudio);
+          await speech;
           guide = answer.guide;
           guideLanguage = answer.language;
           guideQuestion = answer.transcript ?? '';
-        } else {
-          say(answer.spoken_response, answer.language, logFirstAudio);
         }
         break;
       }
     } catch (e) {
+      if (abort?.signal.aborted) return; // coupé volontairement : pas de message d'erreur
       if (e instanceof ApiError) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         say(message(e.kind));
@@ -146,9 +174,20 @@ export default function App() {
         say(message('camera'));
       }
     } finally {
-      setPhase('idle');
+      if (answering.current === abort) answering.current = null;
+      // Coupé par un nouvel appui : la phase (« listening ») appartient déjà à la nouvelle question.
+      if (phaseRef.current === 'thinking') setPhase('idle');
     }
-    if (guide) exploreThenGuide(guide, guideQuestion, guideLanguage);
+    if (guide && !abort?.signal.aborted) exploreThenGuide(guide, guideQuestion, guideLanguage);
+  }
+
+  // Coupe la réponse en cours : la voix, les phrases encore à venir du serveur et le son d'attente.
+  // À appeler aussi pour toute alerte prioritaire (elle passe avant la réponse).
+  function interruptAnswer() {
+    answering.current?.abort();
+    answering.current = null;
+    stopWaiting();
+    return stopSpeaking();
   }
 
   // D'abord le tour de la salle (Basira se tait et filme), puis le résumé du lieu, puis le guidage.
@@ -241,7 +280,7 @@ export default function App() {
       guiding.current = false;
       say(message('guideStop'));
     } else {
-      stopSpeaking();
+      interruptAnswer();
     }
   }
 

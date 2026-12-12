@@ -67,6 +67,62 @@ export async function askAssistant(frame: Frame, audioUri: string | null): Promi
   return res.json();
 }
 
+// Même question que askAssistant, mais la réponse arrive phrase par phrase (/api/assistant/ask/stream) :
+// onSentence est appelé dès qu'une phrase est prête, la promesse rend la réponse complète à la fin.
+// signal : pour abandonner (nouvelle question, tap) ; le délai max couvre toute la lecture du flux.
+export async function askAssistantStream(
+  frame: Frame,
+  audioUri: string | null,
+  onSentence: (text: string, language: Language) => void,
+  signal: AbortSignal,
+): Promise<AskResult> {
+  const form = new FormData();
+  form.append('image', localFile(frame.uri));
+  if (audioUri) form.append('audio', localFile(audioUri));
+  form.append('language', PREFERRED_LANGUAGE);
+  form.append('camera_source', frame.source);
+  if (signal.aborted) throw new ApiError('network');
+
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener('abort', abort);
+  const timer = setTimeout(abort, REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/assistant/ask/stream`, {
+      method: 'POST', body: form, signal: controller.signal,
+    });
+    if (!res.ok || !res.body) throw new ApiError('server', res.status);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let final: AskResult | null = null;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      // Une ligne JSON par événement.
+      for (let nl = buffer.indexOf('\n'); nl >= 0; nl = buffer.indexOf('\n')) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line) continue;
+        const event = JSON.parse(line);
+        if (event.type === 'sentence') onSentence(event.text, event.language);
+        else if (event.type === 'final') final = event.response;
+        else throw new ApiError('server');
+      }
+    }
+    if (!final) throw new ApiError('network');
+    return final;
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    if (!signal.aborted) console.warn('[api] /api/assistant/ask/stream a échoué :', String(e));
+    throw new ApiError('network');
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 // Une image de la boucle de guidage : analysée par le détecteur local du serveur (pas de quota).
 export async function guideTick(frame: Frame, guide: Guide, language: Language): Promise<GuideTickResult> {
   const form = new FormData();

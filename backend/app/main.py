@@ -4,13 +4,16 @@
 """
 import json
 import logging
+import queue
 import re
 import threading
 import time
+from collections.abc import Callable
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from starlette.datastructures import UploadFile as ReceivedFile  # classe réellement reçue
 
 from app import config
@@ -20,7 +23,7 @@ from app.mock import mock_ask
 from app.guide import OBSTACLES, guide_step
 from app.schemas import AskResponse, CameraSource, ContextTickResponse, GuideTickResponse, Language
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -91,6 +94,55 @@ def health():
     return {"status": "ok", "version": VERSION, "mock_mode": config.MOCK_MODE}
 
 
+class AskInput:
+    """Entrées de /ask lues et décodées en mémoire (avant toute réponse, pour pouvoir renvoyer un 422)."""
+
+    def __init__(self, image: UploadFile, audio, question: str | None, language: str, camera_source: str):
+        self.start = time.perf_counter()
+        self.steps: dict[str, int] = {}
+        self.raw = read_image(image)
+        self.img = decode_image(self.raw)
+        if self.img is None:
+            raise HTTPException(422, "Image illisible.")
+        if not isinstance(audio, ReceivedFile):
+            audio = None  # champ absent ou vide = pas d'audio
+        self.audio = audio.file.read() if audio else b""
+        self.audio_name = audio.filename if audio else ""
+        self.question, self.language, self.camera_source = question, language, camera_source
+        self.steps["decode"] = _ms(self.start)
+
+
+def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] | None = None) -> AskResponse:
+    """Frame Agent puis pipeline réel (ou maquette). Partagé par /ask et /ask/stream."""
+    # Frame Agent : image floue ou mal exposée -> consigne de cadrage, sans appeler le modèle.
+    t = time.perf_counter()
+    check = check_frame(q.img)
+    q.steps["frame"] = _ms(t)
+
+    if not check.ok:
+        spoken, display = frame_hint(check.problem, q.language)
+        response = AskResponse(intent=None, language=q.language, camera_source=q.camera_source,
+                               transcript=q.question, frame_ok=False, frame_hint=spoken,
+                               spoken_response=spoken, display_text=display)
+    elif config.MOCK_MODE:
+        response = mock_ask(q.question, bool(q.audio), q.language, q.camera_source)
+    else:
+        response = run_ask(q.img, q.audio, q.audio_name, q.question, q.language, q.camera_source, q.steps,
+                           on_sentence=on_sentence)
+
+    if response.guide:
+        # Prépare le vocabulaire du détecteur pendant que la personne fait le tour de la salle.
+        labels = [response.guide.target] + [label for label in OBSTACLES if label != response.guide.target]
+        threading.Thread(target=_prepare_detector, args=(labels,), daemon=True).start()
+    response.latency_steps = q.steps
+    response.latency_ms = _ms(q.start)
+    log_perf(route, q.steps, response.latency_ms, intent=response.intent, lang=response.language,
+             source=q.camera_source, frame_check=check.problem or "ok", blur=round(check.blur_score),
+             lum=round(check.brightness), img_kb=len(q.raw) // 1024, img_px=f"{q.img.shape[1]}x{q.img.shape[0]}",
+             audio_kb=len(q.audio) // 1024, guide=bool(response.guide), mock=config.MOCK_MODE)
+    return response
+
+
 @app.post("/api/assistant/ask", response_model=AskResponse)
 def assistant_ask(
     image: UploadFile = File(..., description="Photo JPEG ou PNG"),
@@ -100,44 +152,48 @@ def assistant_ask(
     language: Language = Form("derja"),
     camera_source: CameraSource = Form("phone"),
 ):
-    start = time.perf_counter()
-    steps: dict[str, int] = {}
+    return answer_ask(AskInput(image, audio, question, language, camera_source), "ask")
 
-    t = time.perf_counter()
-    raw = read_image(image)
-    img = decode_image(raw)
-    if img is None:
-        raise HTTPException(422, "Image illisible.")
-    if not isinstance(audio, ReceivedFile):
-        audio = None  # champ absent ou vide = pas d'audio
-    audio_bytes = audio.file.read() if audio else b""
-    steps["decode"] = _ms(t)
 
-    # Frame Agent : image floue ou mal exposée -> consigne de cadrage, sans appeler le modèle.
-    t = time.perf_counter()
-    check = check_frame(img)
-    steps["frame"] = _ms(t)
+@app.post("/api/assistant/ask/stream")
+def assistant_ask_stream(
+    image: UploadFile = File(..., description="Photo JPEG ou PNG"),
+    audio: UploadFile | str | None = File(None, description="Question vocale (m4a, wav…)"),
+    question: str | None = Form(None, description="Question texte, si pas d'audio"),
+    language: Language = Form("derja"),
+    camera_source: CameraSource = Form("phone"),
+):
+    """Même entrée que /ask, réponse en flux NDJSON (une ligne JSON par événement) :
 
-    if not check.ok:
-        spoken, display = frame_hint(check.problem, language)
-        response = AskResponse(intent=None, language=language, camera_source=camera_source, transcript=question,
-                               frame_ok=False, frame_hint=spoken, spoken_response=spoken, display_text=display)
-    elif config.MOCK_MODE:
-        response = mock_ask(question, bool(audio_bytes), language, camera_source)
-    else:
-        response = run_ask(img, audio_bytes, audio.filename if audio else "", question, language, camera_source, steps)
+    - {"type": "sentence", "text": "...", "language": "derja"} : une phrase de spoken_response,
+      envoyée dès qu'elle est complète (à lire tout de suite) ;
+    - {"type": "final", "response": {...}} : la réponse complète, même contenu que /ask ;
+    - {"type": "error"} : échec inattendu côté serveur.
+    S'il n'y a eu aucun « sentence » (image floue, audio non compris…), lire final.spoken_response.
+    """
+    q = AskInput(image, audio, question, language, camera_source)
+    events: queue.Queue = queue.Queue()
 
-    if response.guide:
-        # Prépare le vocabulaire du détecteur pendant que la personne fait le tour de la salle.
-        labels = [response.guide.target] + [label for label in OBSTACLES if label != response.guide.target]
-        threading.Thread(target=_prepare_detector, args=(labels,), daemon=True).start()
-    response.latency_steps = steps
-    response.latency_ms = _ms(start)
-    log_perf("ask", steps, response.latency_ms, intent=response.intent, lang=response.language, source=camera_source,
-             frame=check.problem or "ok", blur=round(check.blur_score), lum=round(check.brightness),
-             img_kb=len(raw) // 1024, img_px=f"{img.shape[1]}x{img.shape[0]}", audio_kb=len(audio_bytes) // 1024,
-             guide=bool(response.guide), mock=config.MOCK_MODE)
-    return response
+    def on_sentence(text: str, lang: str):
+        q.steps.setdefault("first_sentence", _ms(q.start))
+        events.put({"type": "sentence", "text": text, "language": lang})
+
+    def work():
+        try:
+            response = answer_ask(q, "ask_stream", on_sentence)
+            events.put({"type": "final", "response": response.model_dump(mode="json")})
+        except Exception as exc:
+            log.error("ask/stream en échec : %s", exc)
+            events.put({"type": "error"})
+        events.put(None)
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def lines():
+        while (event := events.get()) is not None:
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
 
 
 MAX_SCAN_IMAGES = 10
