@@ -98,12 +98,12 @@ def make_mosaic(images: list[np.ndarray], tile_width: int = 512) -> np.ndarray:
 
 
 def resize_for_vlm(img: np.ndarray, max_side: int = 1024) -> bytes:
-    """Réduit l'image (côté le plus long = 1024 px) et la réencode en JPEG pour le VLM."""
+    """Réduit l'image (côté le plus long = 1024 px) et la réencode en JPEG 70 % pour le VLM."""
     h, w = img.shape[:2]
     scale = max_side / max(h, w)
     if scale < 1:
         img = cv2.resize(img, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
-    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
     if not ok:
         raise ValueError("Encodage JPEG impossible")
     return buf.tobytes()

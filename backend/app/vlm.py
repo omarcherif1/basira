@@ -6,12 +6,12 @@ import base64
 import json
 import logging
 import re
-import time
 from collections.abc import Callable
 
-from openai import OpenAI, RateLimitError
+from openai import OpenAI
 
 from app import config
+from app.clients import make_client, with_rate_limit_retry
 from app.prompts import SYSTEM_PROMPT, build_user_prompt
 
 log = logging.getLogger("basira")
@@ -21,30 +21,12 @@ _client: OpenAI | None = None
 def _get_client() -> OpenAI:
     global _client
     if _client is None:
-        _client = OpenAI(
-            base_url=config.VLM_BASE_URL or None,
-            api_key=config.VLM_API_KEY,
-            timeout=config.VLM_TIMEOUT,
-            max_retries=0,  # on préfère répondre vite « réessaie » qu'attendre
-        )
+        _client = make_client(config.VLM_BASE_URL, config.VLM_API_KEY, config.VLM_TIMEOUT)
     return _client
 
 
-# Quota gratuit (Groq : tokens par minute) : si le fournisseur demande d'attendre
-# quelques secondes, on attend une fois plutôt que d'échouer.
-MAX_RATE_LIMIT_WAIT_S = 10
-
-
 def _create_with_retry(**kwargs):
-    try:
-        return _get_client().chat.completions.create(**kwargs)
-    except RateLimitError as exc:
-        wait = float(exc.response.headers.get("retry-after") or MAX_RATE_LIMIT_WAIT_S + 1)
-        if wait > MAX_RATE_LIMIT_WAIT_S:
-            raise
-        log.warning("Quota VLM atteint, nouvel essai dans %.0f s", wait)
-        time.sleep(wait)
-        return _get_client().chat.completions.create(**kwargs)
+    return with_rate_limit_retry(_get_client().chat.completions.create, **kwargs)
 
 
 def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | None = None,
@@ -72,6 +54,7 @@ def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | N
     if on_sentence is None:
         completion = _create_with_retry(**kwargs)
         _log_usage(completion.usage)
+        _warn_if_cut(completion.choices[0].finish_reason)
         return parse_answer(completion.choices[0].message.content or "")
 
     text = ""
@@ -80,6 +63,8 @@ def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | N
         # Groq envoie le nombre de tokens dans le dernier morceau, champ « x_groq ».
         groq = getattr(chunk, "x_groq", None)
         _log_usage(getattr(chunk, "usage", None) or (groq.get("usage") if isinstance(groq, dict) else None))
+        if chunk.choices:
+            _warn_if_cut(chunk.choices[0].finish_reason)
         if not chunk.choices or not chunk.choices[0].delta.content:
             continue
         text += chunk.choices[0].delta.content
@@ -90,6 +75,11 @@ def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | N
         for sentence in splitter.feed(partial, closed):
             on_sentence(sentence, lang)
     return parse_answer(text)
+
+
+def _warn_if_cut(finish_reason: str | None):
+    if finish_reason == "length":
+        log.warning("Réponse VLM coupée par VLM_MAX_TOKENS=%d", config.VLM_MAX_TOKENS)
 
 
 def _log_usage(usage):
@@ -184,6 +174,13 @@ def parse_answer(text: str) -> dict:
                 return data
         except json.JSONDecodeError:
             pass
+    if text.startswith("{"):
+        # JSON coupé (VLM_MAX_TOKENS atteint) : on garde "spoken" s'il est complet, jamais du JSON brut.
+        spoken, closed = spoken_so_far(text)
+        if spoken and closed:
+            log.warning("JSON VLM incomplet : seule la réponse parlée est gardée")
+            return {"spoken": spoken, "language": _language_so_far(text)}
+        raise ValueError("JSON du VLM incomplet, sans réponse parlée")
     # Contenu non journalisé : il peut contenir un document privé lu par le modèle.
     log.warning("Réponse VLM non JSON (%d caractères), utilisée telle quelle", len(text))
     return {"spoken": text.strip()[:400], "uncertainty": "réponse du modèle non structurée"}

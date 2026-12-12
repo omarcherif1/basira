@@ -26,10 +26,11 @@ _NOT_HEARD = {
     "fr": ("Je ne t'ai pas bien entendu, répète.",) * 2,
     "ar": ("لم أسمعك جيدا، أعد من فضلك.", None),
 }
-_VLM_ERROR = {
-    "derja": ("ما نجّمتش نشوف توّا، عاود بعد شوية.", "Ma najjamtech nchouf tawa, 3awed ba3d chwaya."),
-    "fr": ("Je n'arrive pas à analyser pour l'instant, réessaie dans un moment.",) * 2,
-    "ar": ("لم أتمكن من التحليل الآن، حاول بعد قليل.", None),
+# Phrase de secours : service indisponible, délai dépassé, quota Groq (429) après la nouvelle tentative.
+_FALLBACK = {
+    "derja": ("صار مشكل توّا، عاود بعد شوية.", "Sar mochkel tawa, 3awed ba3d chwaya."),
+    "fr": ("Un problème est survenu, réessaie dans un instant.",) * 2,
+    "ar": ("حدث خطأ، أعد المحاولة بعد قليل.", None),
 }
 
 _INTENTS = typing.get_args(Intent)
@@ -65,8 +66,11 @@ def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None
                 raise RuntimeError("STT_API_KEY absente de backend/.env")
             transcript = transcribe(audio, audio_name)
         except Exception as exc:
-            log.error("STT en échec : %s", exc)
-            transcript = ""
+            log.error("STT en échec (%s) : %s", type(exc).__name__, exc)
+            steps["stt"] = _ms(t)
+            spoken, display = _FALLBACK[language]
+            return AskResponse(success=False, intent=None, spoken_response=spoken, display_text=display,
+                               uncertainty="reconnaissance vocale indisponible", **base)
         steps["stt"] = _ms(t)
         if not transcript:
             spoken, display = _NOT_HEARD[language]
@@ -78,9 +82,9 @@ def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None
     try:
         answer = ask_vlm(vlm_jpeg, transcript, language, on_sentence=on_sentence)
     except Exception as exc:
-        log.error("VLM en échec : %s", exc)
+        log.error("VLM en échec (%s) : %s", type(exc).__name__, exc)
         steps["vlm"] = _ms(t)
-        spoken, display = _VLM_ERROR[language]
+        spoken, display = _FALLBACK[language]
         return AskResponse(success=False, intent=None, transcript=transcript,
                            spoken_response=spoken, display_text=display, **base)
     steps["vlm"] = _ms(t)
@@ -150,9 +154,9 @@ def run_scan(imgs: list[np.ndarray], question: str, target: str, name: str,
     try:
         answer = ask_vlm(resize_for_vlm(mosaic, config.VLM_IMAGE_SIZE), question, language, scan_note=note)
     except Exception as exc:
-        log.error("VLM en échec (tour) : %s", exc)
+        log.error("VLM en échec (tour, %s) : %s", type(exc).__name__, exc)
         steps["vlm"] = _ms(t)
-        spoken, display = _VLM_ERROR[language]
+        spoken, display = _FALLBACK[language]
         return AskResponse(success=False, intent=None, transcript=question,
                            spoken_response=spoken, display_text=display, **base)
     steps["vlm"] = _ms(t)

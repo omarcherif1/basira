@@ -242,6 +242,18 @@ Pour une question propre à une photo : `salle.txt` à côté de `salle.jpg`. Le
 
 Pour un 422, le détail est dans `detail`. Sur toute erreur, le mobile doit dire une phrase courte (« Ma najjamtech nfhem, 3awed », par exemple) plutôt que rester silencieux.
 
+**Pannes des services (Groq)** : la réponse reste un 200 avec `success: false` et la phrase de secours « صار مشكل توّا، عاود بعد شوية. » (`display_text` : « Sar mochkel tawa, 3awed ba3d chwaya. »), dans la langue demandée.
+
+| Panne | Délai avant la phrase de secours |
+|---|---|
+| Clé invalide (401) | immédiat (< 1 s) |
+| Serveur injoignable | 3 s au plus (connexion) |
+| Pas de réponse du VLM / de Whisper | `VLM_TIMEOUT` = 10 s / `STT_TIMEOUT` = 6 s (en streaming : 10 s sans nouveau morceau) |
+| Quota Groq (429) | une seule nouvelle tentative après `retry-after` (2 s au plus), puis la phrase de secours |
+| Sortie du modèle coupée (`VLM_MAX_TOKENS` = 300) | si « spoken » est complet il est gardé, sinon la phrase de secours ; jamais de JSON brut lu à voix haute |
+
+Vérifier ces cas (sans quota) : `cd backend && .venv/Scripts/python -X utf8 ../tests/test_errors.py`.
+
 ## Exemple React Native (Expo)
 
 ```ts
