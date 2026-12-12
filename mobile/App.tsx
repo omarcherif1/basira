@@ -19,7 +19,9 @@ import * as Haptics from 'expo-haptics';
 import {
   ApiError, askAssistantStream, backendReachable, guideScan, guideTick, newRequestId, sendFrame, type Guide,
 } from './src/api';
-import { GUIDE_MAX_MS, GUIDE_REPEAT_MS, Language, MAX_FRAME_RETRIES } from './src/config';
+import {
+  GUIDE_MAX_MS, GUIDE_REPEAT_MS, Language, MAX_FRAME_RETRIES, MIN_SPEECH_MS, SILENCE_DB,
+} from './src/config';
 import { getFrame, setPhoneCamera, type Frame } from './src/frame';
 import { fileKb, perfLog } from './src/perf';
 import { runScan } from './src/scan';
@@ -27,7 +29,10 @@ import { isSpeaking, message, say, sayNext, stopSpeaking } from './src/speech';
 import { startWaiting, stopWaiting } from './src/waiting';
 
 // Mono et 64 kb/s : largement suffisant pour la voix, fichier deux fois plus léger.
-const RECORDING: RecordingOptions = { ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64000 };
+// Metering : niveau sonore pendant l'enregistrement, pour ne jamais envoyer un silence à Whisper.
+const RECORDING: RecordingOptions = {
+  ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64000, isMeteringEnabled: true,
+};
 
 type Phase = 'idle' | 'listening' | 'thinking' | 'scanning' | 'guiding';
 
@@ -47,6 +52,8 @@ export default function App() {
   const scanStartedAt = useRef(0);
   const answering = useRef<AbortController | null>(null); // réponse en cours (flux), à couper si besoin
   const earlyPhoto = useRef<EarlyPhoto | null>(null); // photo de la question en cours, partie dès l'appui
+  const voice = useRef({ startedAt: 0, peakDb: -160, metered: false }); // enregistrement en cours
+  const meterTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   function setPhase(next: Phase) {
     phaseRef.current = next;
@@ -79,6 +86,7 @@ export default function App() {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       recorder.record();
+      startVoiceMeter();
       return true;
     } catch {
       setPhase('idle');
@@ -109,12 +117,36 @@ export default function App() {
       );
   }
 
+  // Pendant l'enregistrement : durée et niveau sonore maximal (dB, 0 = maximum).
+  function startVoiceMeter() {
+    const stats = { startedAt: Date.now(), peakDb: -160, metered: false };
+    voice.current = stats;
+    meterTimer.current = setInterval(() => {
+      const level = recorder.getStatus().metering;
+      if (level === undefined) return;
+      stats.metered = true;
+      stats.peakDb = Math.max(stats.peakDb, level);
+    }, 100);
+  }
+
+  function stopVoiceMeter() {
+    if (meterTimer.current) clearInterval(meterTimer.current);
+    meterTimer.current = null;
+  }
+
   async function finishListening() {
     const released = Date.now();
+    stopVoiceMeter();
     const started = recordingStart.current;
     recordingStart.current = null;
     // Relâché avant la fin du démarrage : on attend qu'il soit prêt avant d'arrêter.
     if (!started || !(await started)) return;
+
+    // Enregistrement trop court ou silencieux : on n'envoie rien, on demande de répéter.
+    const speechMs = released - voice.current.startedAt;
+    const peakDb = Math.round(voice.current.peakDb);
+    const tooShort = speechMs < MIN_SPEECH_MS;
+    const silent = voice.current.metered && peakDb < SILENCE_DB;
 
     setPhase('thinking');
     Haptics.selectionAsync();
@@ -128,12 +160,19 @@ export default function App() {
       // Le son d'attente part dès que le micro est coupé (pour ne pas l'enregistrer).
       const stopped = recorder.stop().then(() => {
         stopMs = Date.now() - released;
+        if (tooShort || silent) return;
         startWaiting(() => {
           firstSoundMs = Date.now() - released;
         });
       });
       await stopped;
       const audioUri = recorder.uri;
+      if (tooShort || silent) {
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+        perfLog('ask', { skipped: tooShort ? 'too_short' : 'silent', speech_ms: speechMs, peak_db: peakDb });
+        say(message('notHeard'));
+        return;
+      }
       // La photo est partie dès l'appui (si elle est encore en route, le serveur l'attend).
       // Seulement si sa capture ou son envoi a échoué, on en prend une maintenant.
       const early = earlyPhoto.current;
@@ -152,7 +191,7 @@ export default function App() {
         const imageUri = typeof photo === 'string' ? early?.frame?.uri : photo.uri;
         const perf: Record<string, string | number | boolean> = {
           capture_ms: captureMs, img_kb: imageUri ? fileKb(imageUri) : -1, audio_kb: fileKb(audioUri), attempt,
-          recorder_stop_ms: stopMs, first_sound_ms: firstSoundMs, stream: true,
+          recorder_stop_ms: stopMs, first_sound_ms: firstSoundMs, stream: true, speech_ms: speechMs, peak_db: peakDb,
           // sent = photo déjà sur le serveur au relâchement ; pending = encore en route ; failed/none = prise au relâchement
           photo_state: attempt === 0 ? photoState : 'retry',
         };

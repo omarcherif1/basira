@@ -53,6 +53,11 @@ captures/
 # --- Photos de test : jamais commitées (seul le dossier vide est gardé) ---
 tests/photos/*
 !tests/photos/.gitkeep
+tests/money/*
+!tests/money/.gitkeep
+# Voix de l'équipe pour tests/test_stt.py (données personnelles : jamais commitées)
+tests/voice/*
+!tests/voice/.gitkeep
 
 # --- OS / IDE ---
 .DS_Store
