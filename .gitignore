@@ -50,6 +50,10 @@ ml/runs/
 *.db
 captures/
 
+# --- Photos de test : jamais commitées (seul le dossier vide est gardé) ---
+tests/photos/*
+!tests/photos/.gitkeep
+
 # --- OS / IDE ---
 .DS_Store
 Thumbs.db

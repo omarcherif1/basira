@@ -29,7 +29,7 @@ Assistant visuel **vocal** pour personnes aveugles et malvoyantes en Tunisie. Tr
 6. Code, carte bancaire, pièce d'identité : ne lire aucun numéro, signaler « information sensible ».
 7. **Écriture :** `spoken_response` (lu par la voix arabe d'Android) écrit la derja **en lettres arabes**, jamais en arabizi. Le champ optionnel `display_text` sert à l'écran : arabizi pour la derja, texte français pour le français, `null` pour l'arabe (le mobile affiche alors `spoken_response`).
 
-Le prompt de base de référence se trouve dans la section 6 de `docs/workflow.md` (à placer dans `backend/agents/prompts.py`).
+Le prompt de base de référence se trouve dans la section 6 de `docs/workflow.md` ; sa version en service est `backend/app/prompts.py` (prompt unique et générique, sortie JSON).
 
 ## Stack
 
@@ -44,7 +44,9 @@ Le prompt de base de référence se trouve dans la section 6 de `docs/workflow.m
 
 - **IA :** Qwen3-VL via une API compatible OpenAI (description, lecture de texte, questions) ; YOLO26n (détection générale + fine-tuning billets TND) ; Whisper via une API compatible OpenAI (reconnaissance vocale).
 - **Stockage :** SQLite, images jamais conservées par défaut.
-- Structure cible de `backend/` (à créer au fur et à mesure) : `agents/`, `api/`, `models/` (schémas Pydantic = contrat d'API), `mock/`.
+- Structure de `backend/app/` (à plat, un fichier par brique) : `main.py` (routes FastAPI), `schemas.py` (contrat d'API, reporté dans `docs/API.md`), `config.py` (.env), `frame.py` (Frame Agent OpenCV), `prompts.py`, `vlm.py` (client VLM), `stt.py` (Whisper), `assistant.py` (pipeline réel), `spatial.py`, `mock.py` (maquette).
+- Lancer : `cd backend && .venv/Scripts/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app` (sans `--reload-dir app`, le rechargement surveille `.venv` et se bloque).
+- Tester le modèle sur des photos : `backend/.venv/Scripts/python tests/test_vlm.py` (photos dans `tests/photos/`).
 - Images redimensionnées à 1024 px (côté le plus long) avant l'envoi au VLM.
 - **Mobile : toute l'appli lit ses images via une seule fonction `getFrame()`.** En P0, elle ne lit que la caméra du téléphone ; la connexion aux lunettes (P1) viendra s'y brancher sans rien refactorer. Ne jamais appeler la caméra directement ailleurs.
 

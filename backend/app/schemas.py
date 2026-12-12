@@ -62,12 +62,13 @@ class BasiraResponse(BaseModel):
     display_text: str | None = Field(
         None, description="Texte pour l'écran : arabizi (derja) ou français. Si null, afficher spoken_response."
     )
-    latency_ms: int = 0
+    latency_ms: int = Field(0, description="Temps total de traitement côté serveur")
+    latency_steps: dict[str, int] = Field({}, description="Temps par étape en ms : decode, frame, stt, vlm")
 
 
 class AskResponse(BasiraResponse):
     """Réponse de POST /api/assistant/ask."""
-    intent: Intent
+    intent: Intent | None = Field(description="null si l'image a été refusée avant analyse (frame_ok = false)")
     transcript: str | None = Field(None, description="Texte reconnu dans l'audio, ou question texte reçue")
     spoken_response: str
 

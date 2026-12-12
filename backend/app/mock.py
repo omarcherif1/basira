@@ -132,7 +132,7 @@ def mock_ask(question: str | None, has_audio: bool, language: str, camera_source
     if transcript and FORCE_BLUR_TAG in transcript:
         spoken, display = _FRAME_HINT[language]
         return AskResponse(
-            intent=intent, language=language, camera_source=camera_source, transcript=transcript,
+            intent=None, language=language, camera_source=camera_source, transcript=transcript,
             frame_ok=False, frame_hint=spoken, spoken_response=spoken, display_text=display,
         )
 
