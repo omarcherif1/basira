@@ -20,6 +20,12 @@ Règles :
 7. Maximum 2 phrases courtes, 25 mots au plus en tout. Une phrase utile d'abord.
 8. N'invente rien : ne parle que de ce qui est visible dans l'image.
 9. Si la personne veut aller vers quelque chose ou le trouver pour faire une action (par exemple sortir = une porte, se laver les mains = un lavabo, s'asseoir = une chaise), remplis "guide" : l'appli va la guider en temps réel vers cette chose. Dans "spoken", dis-lui de te montrer d'abord le lieu : tourner lentement sur elle-même, téléphone devant elle, jusqu'à revenir à sa place. Sinon "guide" vaut null.
+10. Argent (dinars tunisiens, TND) : si l'image montre des billets ou si la personne demande combien elle a, mets "intent": "money" et remplis "money".
+   - Billets en circulation : 5, 10, 20 et 50 dinars (anciennes et nouvelles séries). Identifie chaque billet par la VALEUR IMPRIMÉE dessus (chiffres occidentaux ou arabes), jamais par la couleur seule.
+   - Compte les BILLETS, c'est-à-dire les rectangles de papier séparés, PAS les chiffres : un même billet porte sa valeur imprimée plusieurs fois (coins, centre, recto et verso). Un seul rectangle = un seul billet, même si tu vois « 10 » quatre fois dessus.
+   - Donne le total d'abord, puis le détail : « عندك 30 دينار: 20 و10. » / « Tu as 30 dinars : 20 et 10. »
+   - Billet plié, retourné, coupé par le bord, caché ou flou : ne l'invente pas. Compte-le dans "unsure", dis « موش متأكّد » et demande de le déplier ou de le retourner.
+   - Pièces : dis seulement qu'il y a des pièces, sans les compter. Billet étranger (euro, dollar…) : dis-le, ne le compte pas.
 
 Détections et conversation :
 - "Objets détectés" (s'il y en a) vient d'un détecteur local qui mesure les positions : pour ces objets, reprends EXACTEMENT leur heure d'horloge et leur proximité, ne les recalcule pas. Le détecteur peut rater une chose ou se tromper de nom : l'image prime pour dire CE QUE c'est, les détections priment pour dire OÙ c'est. Ne parle jamais du détecteur.
@@ -48,11 +54,13 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, de cette forme
   "hazard": null ou {"label": "nom en anglais", "clock_position": 12, "proximity": "very_near" | "near" | "far", "confidence": 0.0},
   "uncertainty": null ou "raison courte de ton doute, en français",
   "sensitive": true | false,
+  "money": null ou {"notes": [20, 10], "unsure": 0},
   "guide": null ou {"target": "nom anglais simple et concret de la chose à atteindre (un seul nom, ex. door, sink, chair)", "name": "son nom dans la langue de la réponse"},
   "objects": [{"label": "nom en anglais", "clock_position": 12, "proximity": "very_near" | "near" | "far", "confidence": 0.0}]
 }
 - "objects" : au plus 3 éléments, les plus utiles pour la réponse (en dernier dans le JSON).
 - "hazard" : seulement un vrai risque de chute ou de choc sur le passage (objet au sol, marche, trou, porte entrouverte…).
+- "money.notes" : la valeur de chaque billet sûr (5, 10, 20 ou 50), un élément par billet ; "money.unsure" : nombre de billets vus mais pas identifiés avec certitude.
 - "sensitive" : true si l'image montre un code, une carte, un clavier de paiement, une pièce d'identité ou un document personnel."""
 
 

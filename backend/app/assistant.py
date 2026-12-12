@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from app import config
 from app.frame import make_mosaic, resize_for_vlm
 from app.prompts import SCAN_NOTE
-from app.schemas import AskResponse, DetectedObject, Feedback, Guide, Hazard, Intent, Language
+from app.schemas import AskResponse, DetectedObject, Feedback, Guide, Hazard, Intent, Language, Money
 from app.spatial import feedback_for
 from app.stt import transcribe
 from app.vlm import ask_vlm
@@ -96,6 +96,10 @@ def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None
     objects = [o for o in (_valid(DetectedObject, d) for d in answer.get("objects") or []) if o]
     hazard = _valid(Hazard, answer.get("hazard"))
     guide = _valid(Guide, answer.get("guide"))
+    money = _valid(Money, answer.get("money"))
+    if money:
+        # Le total est recalculé ici : on ne fait pas confiance à l'addition du modèle.
+        money.total = sum(money.notes)
     main = hazard or (objects[0] if objects else None)
     lang = answer.get("language") if answer.get("language") in _LANGUAGES else language
     intent = answer.get("intent") if answer.get("intent") in _INTENTS else "question"
@@ -113,6 +117,7 @@ def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None
         spoken_response=answer["spoken"],
         display_text=answer.get("display") or None,
         guide=guide,
+        money=money,
         **base,
     )
 

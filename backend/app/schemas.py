@@ -66,6 +66,16 @@ class BasiraResponse(BaseModel):
     latency_steps: dict[str, int] = Field({}, description="Temps par étape en ms : decode, frame, stt, vlm")
 
 
+BanknoteValue = Literal[5, 10, 20, 50]
+
+
+class Money(BaseModel):
+    """Billets en dinars reconnus dans l'image (intent = money)."""
+    notes: list[BanknoteValue] = Field([], description="Valeur de chaque billet identifié avec certitude, un élément par billet")
+    total: int = Field(0, description="Somme des billets sûrs, recalculée par le serveur")
+    unsure: int = Field(0, ge=0, description="Billets vus mais pas identifiés (pliés, retournés, cachés)")
+
+
 class Guide(BaseModel):
     """Cible d'un guidage en temps réel, choisie par le VLM selon la demande."""
     target: str = Field(description="Nom anglais simple de la chose à atteindre, pour le détecteur, ex. 'door'")
@@ -77,6 +87,7 @@ class AskResponse(BasiraResponse):
     intent: Intent | None = Field(description="null si l'image a été refusée avant analyse (frame_ok = false)")
     transcript: str | None = Field(None, description="Texte reconnu dans l'audio, ou question texte reçue")
     spoken_response: str
+    money: Money | None = Field(None, description="Billets reconnus, si intent = money")
     guide: Guide | None = Field(None, description="Non null : l'appli lance le guidage temps réel (/api/guide/tick)")
 
 
