@@ -16,14 +16,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from starlette.datastructures import UploadFile as ReceivedFile  # classe réellement reçue
 
-from app import config, prefetch
+from app import config, history, prefetch
 from app.assistant import run_ask, run_scan
 from app.frame import decode_image, frame_hint
 from app.mock import mock_ask
 from app.guide import OBSTACLES, guide_step
 from app.schemas import AskResponse, CameraSource, ContextTickResponse, GuideTickResponse, Language
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -42,10 +42,10 @@ else:
 
 
 def _warm_up_detector():
-    """Charge le détecteur au démarrage (sinon la 1re image du guidage attendrait ~5 s)."""
+    """Charge le détecteur et le vocabulaire des questions au démarrage (sinon la 1re photo attendrait ~5 s)."""
     try:
         from app import detector
-        detector.detect(np.zeros((64, 64, 3), dtype=np.uint8), ["door"])
+        detector.detect(np.zeros((64, 64, 3), dtype=np.uint8), prefetch.SCENE_LABELS)
     except Exception as exc:  # ultralytics absent : seul le guidage est indisponible
         log.warning("Détecteur indisponible, guidage désactivé : %s", exc)
 
@@ -116,13 +116,8 @@ def assistant_frame(
     prefetch.put(request_id, frame)
     ready_ms = _ms(start)
 
-    # YOLOE après coup : la question ne l'attend pas (détections gardées pour la suite).
-    if frame.check.ok:
-        try:
-            from app import detector
-            frame.detections = detector.detect(frame.img, list(OBSTACLES), steps)
-        except Exception as exc:
-            log.warning("Détecteur indisponible pour la photo préparée : %s", exc)
+    # YOLOE après coup (positions pour le VLM) : la photo est déjà disponible pour la question.
+    prefetch.detect_scene(frame, steps)
     log_perf("frame", steps, _ms(start), ready_ms=ready_ms, source=camera_source, img_kb=frame.raw_kb,
              img_px=f"{frame.img.shape[1]}x{frame.img.shape[0]}", frame_check=frame.check.problem or "ok",
              detections=len(frame.detections or []))
@@ -136,7 +131,7 @@ class AskInput:
     """
 
     def __init__(self, image, audio, question: str | None, language: str, camera_source: str,
-                 request_id: str | None):
+                 request_id: str | None, session_id: str | None):
         self.start = time.perf_counter()
         self.steps: dict[str, int] = {}
         if not isinstance(audio, ReceivedFile):
@@ -144,6 +139,9 @@ class AskInput:
         self.audio = audio.file.read() if audio else b""
         self.audio_name = audio.filename if audio else ""
         self.question, self.language = question, language
+        if session_id and not REQUEST_ID.fullmatch(session_id):
+            raise HTTPException(422, "session_id invalide (8 à 64 caractères : lettres, chiffres, - ou _).")
+        self.session_id = session_id
         self.prefetched = not isinstance(image, ReceivedFile)
 
         if not self.prefetched:
@@ -175,8 +173,18 @@ def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] 
     elif config.MOCK_MODE:
         response = mock_ask(q.question, bool(q.audio), q.language, q.camera_source)
     else:
+        # Positions mesurées par YOLOE : déjà calculées pendant que la personne parlait, sinon lancées
+        # maintenant. Dans les deux cas, la question attend le détecteur 0,5 s au plus.
+        if not q.prefetched:
+            threading.Thread(target=prefetch.detect_scene, args=(q.frame, {}), daemon=True).start()
+        t = time.perf_counter()
+        detections = prefetch.scene_objects(q.frame)
+        q.steps["detect_wait"] = _ms(t)
         response = run_ask(q.frame.vlm_jpeg, q.audio, q.audio_name, q.question, q.language, q.camera_source,
-                           q.steps, on_sentence=on_sentence)
+                           q.steps, on_sentence=on_sentence, detections=detections,
+                           history=history.get(q.session_id))
+        if response.success:
+            history.add(q.session_id, response.transcript, response.spoken_response)
 
     if response.guide:
         # Prépare le vocabulaire du détecteur pendant que la personne fait le tour de la salle.
@@ -195,6 +203,7 @@ def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] 
 
 _IMAGE_DOC = "Photo JPEG ou PNG (ou rien si request_id)"
 _REQUEST_ID_DOC = "Identifiant d'une photo déjà envoyée à /api/assistant/frame (à la place de image)"
+_SESSION_ID_DOC = "Identifiant de session (un par lancement de l'appli) : les 3 derniers échanges servent de contexte"
 
 
 @app.post("/api/assistant/ask", response_model=AskResponse)
@@ -206,8 +215,9 @@ def assistant_ask(
     language: Language = Form("derja"),
     camera_source: CameraSource = Form("phone"),
     request_id: str | None = Form(None, description=_REQUEST_ID_DOC),
+    session_id: str | None = Form(None, description=_SESSION_ID_DOC),
 ):
-    return answer_ask(AskInput(image, audio, question, language, camera_source, request_id), "ask")
+    return answer_ask(AskInput(image, audio, question, language, camera_source, request_id, session_id), "ask")
 
 
 @app.post("/api/assistant/ask/stream")
@@ -218,6 +228,7 @@ def assistant_ask_stream(
     language: Language = Form("derja"),
     camera_source: CameraSource = Form("phone"),
     request_id: str | None = Form(None, description=_REQUEST_ID_DOC),
+    session_id: str | None = Form(None, description=_SESSION_ID_DOC),
 ):
     """Même entrée que /ask, réponse en flux NDJSON (une ligne JSON par événement) :
 
@@ -227,7 +238,7 @@ def assistant_ask_stream(
     - {"type": "error"} : échec inattendu côté serveur.
     S'il n'y a eu aucun « sentence » (image floue, audio non compris…), lire final.spoken_response.
     """
-    q = AskInput(image, audio, question, language, camera_source, request_id)
+    q = AskInput(image, audio, question, language, camera_source, request_id, session_id)
     events: queue.Queue = queue.Queue()
 
     def on_sentence(text: str, lang: str):

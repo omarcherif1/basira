@@ -86,7 +86,7 @@ def ask(client: TestClient, audio: bool = False, stream: bool = False) -> tuple[
     files = {"image": ("photo.jpg", PHOTO, "image/jpeg")}
     data = {"language": "derja"}
     if audio:
-        files["audio"] = ("q.m4a", b"pas vraiment de l'audio", "audio/mp4")
+        files["audio"] = ("q.m4a", b"0" * 4000, "audio/mp4")  # assez gros pour être envoyé à Whisper
     else:
         data["question"] = "شنوّة قدّامي؟"
     t0 = time.perf_counter()

@@ -52,9 +52,11 @@ def _valid(model, data):
 
 def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None,
             language: str, camera_source: str, steps: dict[str, int],
-            on_sentence: Callable[[str, str], None] | None = None) -> AskResponse:
+            on_sentence: Callable[[str, str], None] | None = None, detections: list[dict] | None = None,
+            history: list[dict] | None = None) -> AskResponse:
     """vlm_jpeg : la photo déjà réduite pour le VLM (prefetch.prepare).
-    on_sentence : si fourni, chaque phrase de la réponse lui est transmise dès qu'elle est prête."""
+    on_sentence : si fourni, chaque phrase de la réponse lui est transmise dès qu'elle est prête.
+    detections : positions mesurées par YOLOE ; history : derniers échanges de la session."""
     base = dict(language=language, camera_source=camera_source, latency_steps=steps)
 
     # 1. Reconnaissance vocale, seulement si audio et pas de question texte
@@ -80,7 +82,8 @@ def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None
     # 2. Modèle vision-langage (image déjà réduite à 1024 px)
     t = time.perf_counter()
     try:
-        answer = ask_vlm(vlm_jpeg, transcript, language, on_sentence=on_sentence)
+        answer = ask_vlm(vlm_jpeg, transcript, language, on_sentence=on_sentence, detections=detections,
+                         history=history)
     except Exception as exc:
         log.error("VLM en échec (%s) : %s", type(exc).__name__, exc)
         steps["vlm"] = _ms(t)

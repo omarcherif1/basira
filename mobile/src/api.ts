@@ -72,6 +72,10 @@ export function newRequestId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+// Une session par lancement de l'appli : le serveur garde les 3 derniers échanges pour comprendre
+// « zid » (plus de détails), « 3awed » (répète) et « w ba3d ? » (et après ?).
+const SESSION_ID = newRequestId();
+
 // Photo envoyée pendant que la personne parle : le serveur la prépare en attendant l'audio.
 export async function sendFrame(frame: Frame, requestId: string): Promise<void> {
   const form = new FormData();
@@ -101,6 +105,7 @@ export async function askAssistantStream(
   }
   if (audioUri) form.append('audio', localFile(audioUri));
   form.append('language', PREFERRED_LANGUAGE);
+  form.append('session_id', SESSION_ID);
   if (signal.aborted) throw new ApiError('network');
 
   const controller = new AbortController();

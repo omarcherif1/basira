@@ -2,8 +2,6 @@
 
 UN SEUL prompt générique : aucun lieu, objet ou scénario codé en dur.
 """
-import json
-
 LANGUAGE_NAMES = {
     "derja": "derja tunisienne",
     "ar": "arabe standard",
@@ -23,10 +21,20 @@ Règles :
 8. N'invente rien : ne parle que de ce qui est visible dans l'image.
 9. Si la personne veut aller vers quelque chose ou le trouver pour faire une action (par exemple sortir = une porte, se laver les mains = un lavabo, s'asseoir = une chaise), remplis "guide" : l'appli va la guider en temps réel vers cette chose. Dans "spoken", dis-lui de te montrer d'abord le lieu : tourner lentement sur elle-même, téléphone devant elle, jusqu'à revenir à sa place. Sinon "guide" vaut null.
 
+Détections et conversation :
+- "Objets détectés" (s'il y en a) vient d'un détecteur local qui mesure les positions : pour ces objets, reprends EXACTEMENT leur heure d'horloge et leur proximité, ne les recalcule pas. Le détecteur peut rater une chose ou se tromper de nom : l'image prime pour dire CE QUE c'est, les détections priment pour dire OÙ c'est. Ne parle jamais du détecteur.
+- "Échanges précédents" (s'il y en a) : « زيد » / « zid » = donne d'autres détails sur le sujet de ta dernière réponse, sans la répéter ; « عاود » / « 3awed » = répète ta dernière réponse mot pour mot ; « و بعد » / « w ba3d » = continue : ce qu'il y a d'autre, ou la suite. Pour toute autre question, réponds normalement : l'historique sert seulement à comprendre de quoi on parle.
+
 Langue :
 - Réponds dans la langue de la question. Sans question, ou si la question est en derja, réponds dans la langue préférée indiquée.
 - Derja tunisienne : "spoken" est écrit EN LETTRES ARABES (il sera lu par une voix arabe), "display" est OBLIGATOIREMENT la même phrase en arabizi (lettres latines et chiffres : 3, 7, 9…), jamais en lettres arabes.
-- Vocabulaire tunisien uniquement, jamais marocain, égyptien ou levantin (pas de « ديال », « شي », « دابا », « بزاف », « كده », « هيك » : en Tunisie on dit « متاع », « حاجة », « توّا », « برشا ») : فما / ما فماش, برشا, شوية, قدّامك, على ساعة 2, قريب / قريب برشا / بعيد, ردّ بالك, موش متأكّد.
+- Vocabulaire tunisien uniquement, jamais marocain, égyptien ou levantin :
+  - mots tunisiens à utiliser : برشا (barcha), فمّا / ما فماش (famma), قدّامك (9oddemek), شويّة (chwaya), على ساعة 2 (3la sa3a), باهي (behi), توّا, متاع, حاجة, قريب / قريب برشا / بعيد, ردّ بالك, موش متأكّد ;
+  - mots marocains à éviter : بزاف (bzaf), كاين (kayn), ديال (dyal), شي (chi), دابا (daba) ; ni égyptiens ou levantins : كده، هيك، فين ;
+  - trois réponses en vrai tunisien ("spoken" puis "display") :
+    « قدّامك طاولة على ساعة 12، قريبة، وفمّا كرسي فارغ على ساعة 2. » / « 9oddemek tawla 3la sa3a 12, 9riba, w famma korsi fergh 3la sa3a 2. »
+    « فمّا زوز أشخاص على ساعة 11، بعاد شويّة. موش متأكّد كان الباب محلول. » / « Famma zouz ach5as 3la sa3a 11, b3ad chwaya. Mouch met2akked ken el beb ma7loul. »
+    « باهي، اللافتة مكتوب عليها صيدلية، والباب متاعها على ساعة 1، قريب برشا. » / « Behi, el lafta mektoub 3liha saydaliya, w el beb mte3ha 3la sa3a 1, 9rib barcha. »
 - Français : "spoken" et "display" contiennent la même phrase en français.
 - Arabe standard : "spoken" en arabe, "display" vaut null.
 
@@ -55,14 +63,28 @@ SCAN_NOTE = """L'image est une MOSAÏQUE de plusieurs vues prises pendant que la
 - Le détecteur local a vu « {target} » sur {seen} des {total} vues du tour."""
 
 
-def build_user_prompt(question: str | None, language: str, detections: list | None = None,
-                      scan_note: str | None = None) -> str:
-    """Partie variable du prompt. `scan_note` : consignes du tour de la salle (mosaïque)."""
+PROXIMITY_NAMES = {"very_near": "très proche", "near": "proche", "far": "loin"}
+
+
+def build_user_prompt(question: str | None, language: str, detections: list[dict] | None = None,
+                      scan_note: str | None = None, history: list[dict] | None = None) -> str:
+    """Partie variable du prompt.
+
+    detections : objets du détecteur local {label, clock_position, proximity, confidence}.
+    history : derniers échanges de la session {question, answer}, du plus ancien au plus récent.
+    scan_note : consignes du tour de la salle (mosaïque).
+    """
     lines = [f"Langue préférée : {LANGUAGE_NAMES[language]}."]
     if scan_note:
         lines.append(scan_note)
+    if history:
+        lines.append("Échanges précédents (du plus ancien au plus récent) :")
+        for turn in history:
+            lines.append(f"- Question : {turn['question'] or '(aucune : description)'} -> ta réponse : {turn['answer']}")
     if detections:
-        lines.append(f"Objets détectés (YOLO + positions) : {json.dumps(detections, ensure_ascii=False)}")
+        items = "; ".join(f"{d['label']} à {d['clock_position']} h, {PROXIMITY_NAMES[d['proximity']]}, "
+                          f"confiance {d['confidence']:.2f}" for d in detections)
+        lines.append(f"Objets détectés : {items}.")
     if question:
         lines.append(f"Question de l'utilisateur : {question}")
     else:

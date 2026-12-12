@@ -30,11 +30,13 @@ def _create_with_retry(**kwargs):
 
 
 def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | None = None,
-            on_sentence: Callable[[str, str], None] | None = None) -> dict:
+            on_sentence: Callable[[str, str], None] | None = None, detections: list[dict] | None = None,
+            history: list[dict] | None = None) -> dict:
     """Envoie l'image + la question, renvoie la réponse JSON du modèle sous forme de dict.
 
     on_sentence(texte, langue) : si fourni, la réponse est demandée en streaming et chaque phrase
     de "spoken" est transmise dès qu'elle est complète, avant la fin du JSON.
+    detections / history : positions mesurées par YOLOE et derniers échanges (voir build_user_prompt).
     """
     image_url = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
     extra = {"reasoning_effort": config.VLM_REASONING_EFFORT} if config.VLM_REASONING_EFFORT else None
@@ -44,7 +46,7 @@ def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | N
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": [
                 {"type": "image_url", "image_url": {"url": image_url}},
-                {"type": "text", "text": build_user_prompt(question, language, scan_note=scan_note)},
+                {"type": "text", "text": build_user_prompt(question, language, detections, scan_note, history)},
             ]},
         ],
         temperature=0.2,

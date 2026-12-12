@@ -3,7 +3,10 @@
 La photo est préparée tout de suite (décodage, cadrage, image réduite pour le VLM) : au relâchement,
 il ne reste que la reconnaissance vocale et le modèle. Si l'audio arrive avant la photo, la question
 l'attend (WAIT_S max). Tout reste en mémoire et expire au bout de TTL_S ; rien n'est écrit sur disque.
+
+YOLOE tourne ensuite sur la photo : ses positions (heure d'horloge, proximité) sont données au VLM.
 """
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
@@ -12,9 +15,19 @@ import numpy as np
 
 from app import config
 from app.frame import FrameCheck, check_frame, decode_image, resize_for_vlm
+from app.guide import OBSTACLES, clock_from_x, proximity_from_size
+
+log = logging.getLogger("basira")
 
 TTL_S = 60
 WAIT_S = 10
+
+# Objets courants cherchés sur chaque photo (vocabulaire générique, aucun lieu particulier).
+SCENE_LABELS = list(OBSTACLES) + ["door", "window", "sign", "car", "bicycle", "motorcycle", "bag", "bottle", "cup",
+                                  "phone", "laptop", "sink", "toilet", "bed", "sofa", "dog", "cat"]
+MIN_DETECTION_CONFIDENCE = 0.3
+MAX_DETECTIONS = 8
+DETECTION_WAIT_S = 0.5  # la question n'attend pas plus le détecteur (sinon : réponse sans détections)
 
 
 @dataclass
@@ -24,7 +37,8 @@ class PreparedFrame:
     camera_source: str
     check: FrameCheck
     vlm_jpeg: bytes | None  # image réduite pour le VLM ; None si le cadrage est mauvais (pas d'appel au modèle)
-    detections: list[dict] | None = field(default=None)  # YOLOE, rempli après coup (la question ne l'attend pas)
+    detections: list[dict] | None = field(default=None)  # YOLOE, rempli par detect_scene
+    detected: threading.Event = field(default_factory=threading.Event)  # detect_scene terminé (réussi ou non)
 
 
 def _ms(start: float) -> int:
@@ -48,6 +62,28 @@ def prepare(raw: bytes, camera_source: str, steps: dict[str, int]) -> PreparedFr
         steps["resize"] = _ms(t)
     return PreparedFrame(img=img, raw_kb=len(raw) // 1024, camera_source=camera_source, check=check,
                          vlm_jpeg=vlm_jpeg)
+
+
+def detect_scene(frame: PreparedFrame, steps: dict[str, int]):
+    """YOLOE sur la photo (objets courants). Ne lève jamais d'exception : sans détecteur, pas de détections."""
+    try:
+        if frame.check.ok:
+            from app import detector
+            frame.detections = detector.detect(frame.img, SCENE_LABELS, steps)
+    except Exception as exc:
+        log.warning("Détecteur indisponible : %s", exc)
+    finally:
+        frame.detected.set()
+
+
+def scene_objects(frame: PreparedFrame, wait_s: float = DETECTION_WAIT_S) -> list[dict]:
+    """Détections pour le prompt : {label, clock_position, proximity, confidence}, les plus sûres d'abord."""
+    if not frame.detected.wait(wait_s):
+        return []
+    sure = sorted((d for d in frame.detections or [] if d["confidence"] >= MIN_DETECTION_CONFIDENCE),
+                  key=lambda d: -d["confidence"])[:MAX_DETECTIONS]
+    return [{"label": d["label"], "clock_position": clock_from_x(d["x"]), "proximity": proximity_from_size(d["size"]),
+             "confidence": round(d["confidence"], 2)} for d in sure]
 
 
 class _Slot:

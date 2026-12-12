@@ -1,4 +1,4 @@
-# API Basira — v0.5
+# API Basira — v0.6
 
 Contrat entre le mobile et le backend. Les schémas de référence sont dans [backend/app/schemas.py](../backend/app/schemas.py) : toute modification doit être reportée ici.
 
@@ -46,13 +46,17 @@ Point d'entrée principal : une photo + une question (vocale ou texte). Requête
 
 | Champ | Type | Obligatoire | Valeurs |
 |---|---|---|---|
-| `image` | fichier | oui | JPEG ou PNG, 10 Mo max |
+| `image` | fichier | oui, sauf avec `request_id` | JPEG ou PNG, 10 Mo max |
+| `request_id` | texte | non | photo déjà envoyée à `/api/assistant/frame` (à la place de `image`) |
 | `audio` | fichier | non | question vocale (m4a, wav…) |
 | `question` | texte | non | question écrite, si pas d'audio |
 | `language` | texte | non | `derja` (défaut), `ar`, `fr` |
 | `camera_source` | texte | non | `phone` (défaut), `glasses` |
+| `session_id` | texte | non | un par lancement de l'appli (8 à 64 caractères) : les **3 derniers échanges** servent de contexte au modèle, pour « zid » (plus de détails), « 3awed » (répète), « w ba3d ? » (et après ?). En mémoire seulement, oubliés après 15 min sans question. |
 
 Sans audio ni question, le backend fait une description de la scène.
+
+Avant le modèle, le détecteur local (YOLOE) cherche des objets courants sur la photo ; leurs **positions mesurées** (heure d'horloge, proximité, confiance ≥ 0,3) sont données au modèle, qui doit les reprendre telles quelles (`latency_steps.detect_wait` : attente du détecteur, 0,5 s au plus).
 
 ```bash
 curl http://localhost:8000/api/assistant/ask \
