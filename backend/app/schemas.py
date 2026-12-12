@@ -1,0 +1,76 @@
+"""Contrat d'API de Basira (cahier des charges, section 6).
+
+Ces schémas sont la référence partagée avec le mobile : toute modification
+doit être reportée dans docs/API.md.
+"""
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Language = Literal["derja", "ar", "fr"]
+CameraSource = Literal["phone", "glasses"]
+Proximity = Literal["very_near", "near", "far"]
+# Heures d'horloge : 12 = devant, de 9 (gauche) à 3 (droite).
+ClockPosition = Literal[9, 10, 11, 12, 1, 2, 3]
+Intent = Literal[
+    "describe",     # décrire la scène
+    "read_text",    # lire un panneau, une étiquette
+    "money",        # reconnaître les billets
+    "find_object",  # où est mon objet
+    "place",        # décrire le lieu
+    "hazard",       # y a-t-il un danger devant moi
+    "question",     # question ouverte (orchestrateur)
+]
+ContextEvent = Literal["none", "privacy", "hazard", "place"]
+
+
+class DetectedObject(BaseModel):
+    label: str = Field(description="Classe détectée, ex. 'chair'")
+    personal_name: str | None = Field(None, description="Nom donné par l'utilisateur si objet personnel, ex. 'sakchi'")
+    clock_position: ClockPosition
+    proximity: Proximity
+    confidence: float = Field(ge=0, le=1)
+
+
+class Feedback(BaseModel):
+    audio_pan: float = Field(0.0, ge=-1, le=1, description="-1 = gauche, 0 = centre, 1 = droite")
+    haptic_intensity: float = Field(0.0, ge=0, le=1, description="0 = pas de vibration, 1 = vibration forte")
+
+
+class Hazard(BaseModel):
+    label: str
+    clock_position: ClockPosition
+    proximity: Proximity
+    confidence: float = Field(ge=0, le=1)
+
+
+class BasiraResponse(BaseModel):
+    """Champs communs à /api/assistant/ask et /api/context/tick."""
+    success: bool = True
+    language: Language = "derja"
+    camera_source: CameraSource = "phone"
+    frame_ok: bool = True
+    frame_hint: str | None = Field(None, description="Consigne de cadrage à prononcer si frame_ok est false")
+    objects: list[DetectedObject] = []
+    feedback: Feedback = Feedback()
+    hazard: Hazard | None = None
+    privacy_mode: bool = False
+    uncertainty: str | None = Field(None, description="Raison de l'incertitude, déjà intégrée à spoken_response")
+    spoken_response: str | None = Field(None, description="Phrase à lire à voix haute (2 phrases max)")
+    latency_ms: int = 0
+
+
+class AskResponse(BasiraResponse):
+    """Réponse de POST /api/assistant/ask."""
+    intent: Intent
+    transcript: str | None = Field(None, description="Texte reconnu dans l'audio, ou question texte reçue")
+    spoken_response: str
+
+
+class ContextTickResponse(BasiraResponse):
+    """Réponse de POST /api/context/tick (Context Agent, P1).
+
+    event = 'none' : rien à dire, le mobile reste silencieux.
+    """
+    event: ContextEvent = "none"
+    interrupt: bool = Field(False, description="true = couper la phrase en cours (alerte de danger)")
