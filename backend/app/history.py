@@ -29,12 +29,19 @@ def get(session_id: str | None) -> list[dict]:
         return list(entry[1]) if entry else []
 
 
-def add(session_id: str | None, question: str | None, answer: str):
+def last(session_id: str | None) -> dict | None:
+    """Dernier échange {question, answer, display, language}, ou None."""
+    turns = get(session_id)
+    return turns[-1] if turns else None
+
+
+def add(session_id: str | None, question: str | None, answer: str, display: str | None = None,
+        language: str | None = None):
     if not session_id:
         return
     with _lock:
         now = time.monotonic()
         _purge(now)
         turns = _sessions.get(session_id, (now, deque(maxlen=MAX_TURNS)))[1]
-        turns.append({"question": question or "", "answer": answer})
+        turns.append({"question": question or "", "answer": answer, "display": display, "language": language})
         _sessions[session_id] = (now, turns)

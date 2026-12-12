@@ -33,6 +33,15 @@ _FALLBACK = {
     "ar": ("حدث خطأ، أعد المحاولة بعد قليل.", None),
 }
 
+# « عاود » sans réponse précédente dans la session.
+_NOTHING_TO_REPEAT = {
+    "derja": ("ما عندي حتى جواب نعاودو. اسألني.", "Ma 3andi 7atta jweb n3awdou. Es2alni."),
+    "fr": ("Je n'ai encore rien dit à répéter. Pose-moi une question.",) * 2,
+    "ar": ("لا توجد إجابة سابقة لأكررها. اسألني.", None),
+}
+# Intention du routeur -> champ intent de la réponse.
+_TASK_INTENTS = {"money": "money", "read": "read_text", "describe": "place"}
+
 _INTENTS = typing.get_args(Intent)
 _LANGUAGES = typing.get_args(Language)
 
@@ -50,40 +59,64 @@ def _valid(model, data):
         return None
 
 
+def listen(audio: bytes, audio_name: str, question: str | None, language: str, camera_source: str,
+           steps: dict[str, int]) -> str | None | AskResponse:
+    """La question en texte : `question` si fournie, sinon la transcription de l'audio (None si ni l'un ni
+    l'autre : description). Rend une AskResponse (« répète » ou phrase de secours) si l'audio échoue."""
+    if question or not audio:
+        return question
+    base = dict(language=language, camera_source=camera_source, latency_steps=steps)
+    t = time.perf_counter()
+    try:
+        if not config.STT_API_KEY:
+            raise RuntimeError("STT_API_KEY absente de backend/.env")
+        transcript = transcribe(audio, audio_name)
+    except Exception as exc:
+        log.error("STT en échec (%s) : %s", type(exc).__name__, exc)
+        steps["stt"] = _ms(t)
+        spoken, display = _FALLBACK[language]
+        return AskResponse(success=False, intent=None, spoken_response=spoken, display_text=display,
+                           uncertainty="reconnaissance vocale indisponible", **base)
+    steps["stt"] = _ms(t)
+    if not transcript:
+        spoken, display = _NOT_HEARD[language]
+        return AskResponse(success=False, intent=None, spoken_response=spoken, display_text=display,
+                           uncertainty="audio non compris", **base)
+    return transcript
+
+
+def repeat_last(last: dict | None, transcript: str, language: str, camera_source: str,
+                steps: dict[str, int]) -> AskResponse:
+    """« عاود » / « répète » : relit la dernière réponse de la session, sans appel au modèle."""
+    if not last:
+        spoken, display = _NOTHING_TO_REPEAT[language]
+        return AskResponse(intent="question", language=language, camera_source=camera_source, transcript=transcript,
+                           spoken_response=spoken, display_text=display, latency_steps=steps)
+    return AskResponse(intent="question", language=last.get("language") or language, camera_source=camera_source,
+                       transcript=transcript, spoken_response=last["answer"], display_text=last.get("display"),
+                       latency_steps=steps)
+
+
 def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None,
             language: str, camera_source: str, steps: dict[str, int],
             on_sentence: Callable[[str, str], None] | None = None, detections: list[dict] | None = None,
-            history: list[dict] | None = None) -> AskResponse:
+            history: list[dict] | None = None, task: str | None = None) -> AskResponse:
     """vlm_jpeg : la photo déjà réduite pour le VLM (prefetch.prepare).
     on_sentence : si fourni, chaque phrase de la réponse lui est transmise dès qu'elle est prête.
-    detections : positions mesurées par YOLOE ; history : derniers échanges de la session."""
+    detections : positions mesurées par YOLOE ; history : derniers échanges de la session.
+    task : intention du routeur (« money », « read », « describe ») -> prompt spécialisé."""
     base = dict(language=language, camera_source=camera_source, latency_steps=steps)
 
     # 1. Reconnaissance vocale, seulement si audio et pas de question texte
-    transcript = question
-    if not transcript and audio:
-        t = time.perf_counter()
-        try:
-            if not config.STT_API_KEY:
-                raise RuntimeError("STT_API_KEY absente de backend/.env")
-            transcript = transcribe(audio, audio_name)
-        except Exception as exc:
-            log.error("STT en échec (%s) : %s", type(exc).__name__, exc)
-            steps["stt"] = _ms(t)
-            spoken, display = _FALLBACK[language]
-            return AskResponse(success=False, intent=None, spoken_response=spoken, display_text=display,
-                               uncertainty="reconnaissance vocale indisponible", **base)
-        steps["stt"] = _ms(t)
-        if not transcript:
-            spoken, display = _NOT_HEARD[language]
-            return AskResponse(success=False, intent=None, spoken_response=spoken, display_text=display,
-                               uncertainty="audio non compris", **base)
+    transcript = listen(audio, audio_name, question, language, camera_source, steps)
+    if isinstance(transcript, AskResponse):
+        return transcript
 
     # 2. Modèle vision-langage (image déjà réduite à 1024 px)
     t = time.perf_counter()
     try:
         answer = ask_vlm(vlm_jpeg, transcript, language, on_sentence=on_sentence, detections=detections,
-                         history=history)
+                         history=history, task=task)
     except Exception as exc:
         log.error("VLM en échec (%s) : %s", type(exc).__name__, exc)
         steps["vlm"] = _ms(t)
@@ -103,6 +136,7 @@ def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None
     main = hazard or (objects[0] if objects else None)
     lang = answer.get("language") if answer.get("language") in _LANGUAGES else language
     intent = answer.get("intent") if answer.get("intent") in _INTENTS else "question"
+    intent = _TASK_INTENTS.get(task, intent)
     if answer.get("sensitive"):
         log.info("Information sensible signalée par le VLM (contenu non journalisé)")
 

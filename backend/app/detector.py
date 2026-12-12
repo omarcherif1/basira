@@ -6,6 +6,7 @@ et les images ne quittent pas la machine. Le modèle (~30 Mo) est téléchargé 
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +19,9 @@ MIN_CONFIDENCE = 0.2  # les détecteurs à vocabulaire ouvert donnent des scores
 _model = None
 _classes: list[str] = []
 _lock = threading.Lock()  # le modèle et sa liste de classes sont partagés entre les requêtes
+# Toujours le même thread pour le GPU : sur un nouveau thread, la 1re opération CUDA recrée ses
+# ressources (cuDNN/cuBLAS), plusieurs centaines de ms. Mesuré : 136 ms ici contre > 500 ms sinon.
+_gpu_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="yoloe")
 
 
 def _load():
@@ -41,6 +45,10 @@ def detect(img: np.ndarray, labels: list[str], steps: dict[str, int] | None = No
     Renvoie une liste de {label, confidence, x, size} : x = centre horizontal (0 = gauche, 1 = droite),
     size = plus grande dimension de la boîte rapportée à l'image (0 à 1).
     """
+    return _gpu_thread.submit(_detect, img, labels, steps).result()
+
+
+def _detect(img: np.ndarray, labels: list[str], steps: dict[str, int] | None) -> list[dict]:
     global _classes
     with _lock:
         model = _load()

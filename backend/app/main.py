@@ -16,14 +16,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from starlette.datastructures import UploadFile as ReceivedFile  # classe réellement reçue
 
-from app import config, history, prefetch
-from app.assistant import run_ask, run_scan
+from app import config, history, prefetch, router
+from app.assistant import listen, repeat_last, run_ask, run_scan
 from app.frame import decode_image, frame_hint
 from app.mock import mock_ask
 from app.guide import OBSTACLES, guide_step
 from app.schemas import AskResponse, CameraSource, ContextTickResponse, GuideTickResponse, Language
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -45,7 +45,9 @@ def _warm_up_detector():
     """Charge le détecteur et le vocabulaire des questions au démarrage (sinon la 1re photo attendrait ~5 s)."""
     try:
         from app import detector
-        detector.detect(np.zeros((64, 64, 3), dtype=np.uint8), prefetch.SCENE_LABELS)
+        # Une image paysage et une portrait : la 1re image de chaque forme coûte ~1 s (réglage du GPU).
+        for shape in ((720, 1280, 3), (1280, 720, 3)):
+            detector.detect(np.zeros(shape, dtype=np.uint8), prefetch.SCENE_LABELS)
     except Exception as exc:  # ultralytics absent : seul le guidage est indisponible
         log.warning("Détecteur indisponible, guidage désactivé : %s", exc)
 
@@ -162,8 +164,22 @@ class AskInput:
 
 
 def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] | None = None) -> AskResponse:
-    """Frame Agent (déjà fait par prefetch.prepare) puis pipeline réel ou maquette. Partagé par /ask et /ask/stream."""
+    """Question (audio -> texte), routeur, Frame Agent (déjà fait par prefetch.prepare), puis modèle.
+    Partagé par /ask et /ask/stream."""
     check = q.frame.check
+    task = None
+    if not config.MOCK_MODE:
+        # La question d'abord : « عاود » se répond sans photo ni modèle.
+        heard = listen(q.audio, q.audio_name, q.question, q.language, q.camera_source, q.steps)
+        if isinstance(heard, AskResponse):
+            return _finish(q, route, heard, check)
+        q.question = heard
+        t = time.perf_counter()
+        task = router.route(heard)
+        q.steps["route"] = _ms(t)
+        if task == "repeat":
+            return _finish(q, route, repeat_last(history.last(q.session_id), heard, q.language, q.camera_source,
+                                                 q.steps), check, task)
     if not check.ok:
         # Image floue ou mal exposée -> consigne de cadrage, sans appeler le modèle.
         spoken, display = frame_hint(check.problem, q.language)
@@ -178,14 +194,20 @@ def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] 
         if not q.prefetched:
             threading.Thread(target=prefetch.detect_scene, args=(q.frame, {}), daemon=True).start()
         t = time.perf_counter()
-        detections = prefetch.scene_objects(q.frame)
+        detections = [] if task == "money" else prefetch.scene_objects(q.frame)  # billets : inutile
         q.steps["detect_wait"] = _ms(t)
-        response = run_ask(q.frame.vlm_jpeg, q.audio, q.audio_name, q.question, q.language, q.camera_source,
-                           q.steps, on_sentence=on_sentence, detections=detections,
-                           history=history.get(q.session_id))
+        response = run_ask(q.frame.vlm_jpeg, b"", "", q.question, q.language, q.camera_source, q.steps,
+                           on_sentence=on_sentence, detections=detections,
+                           # Prompts spécialisés : une seule question, sans l'historique.
+                           history=None if task else history.get(q.session_id), task=task)
         if response.success:
-            history.add(q.session_id, response.transcript, response.spoken_response)
+            history.add(q.session_id, response.transcript, response.spoken_response, response.display_text,
+                        response.language)
+    return _finish(q, route, response, check, task)
 
+
+def _finish(q: AskInput, route: str, response: AskResponse, check, task: str | None = None) -> AskResponse:
+    """Préparation du guidage, mesures, journal (sans contenu)."""
     if response.guide:
         # Prépare le vocabulaire du détecteur pendant que la personne fait le tour de la salle.
         labels = [response.guide.target] + [label for label in OBSTACLES if label != response.guide.target]
@@ -197,7 +219,7 @@ def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] 
              source=q.camera_source, prefetched=q.prefetched, frame_check=check.problem or "ok",
              blur=round(check.blur_score), lum=round(check.brightness), img_kb=q.frame.raw_kb,
              img_px=f"{img.shape[1]}x{img.shape[0]}", audio_kb=len(q.audio) // 1024, guide=bool(response.guide),
-             mock=config.MOCK_MODE)
+             task=task or "general", mock=config.MOCK_MODE)
     return response
 
 

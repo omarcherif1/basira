@@ -1,4 +1,4 @@
-# API Basira — v0.6
+# API Basira — v0.7
 
 Contrat entre le mobile et le backend. Les schémas de référence sont dans [backend/app/schemas.py](../backend/app/schemas.py) : toute modification doit être reportée ici.
 
@@ -57,6 +57,20 @@ Point d'entrée principal : une photo + une question (vocale ou texte). Requête
 Sans audio ni question, le backend fait une description de la scène.
 
 Avant le modèle, le détecteur local (YOLOE) cherche des objets courants sur la photo ; leurs **positions mesurées** (heure d'horloge, proximité, confiance ≥ 0,3) sont données au modèle, qui doit les reprendre telles quelles (`latency_steps.detect_wait` : attente du détecteur, 0,5 s au plus).
+
+#### Routeur d'intentions (sans modèle)
+
+Après la transcription, un routeur par **mots-clés** (`backend/app/router.py`, quelques µs, `latency_steps.route`) reconnaît les commandes fréquentes en derja (lettres arabes ou arabizi), en arabe et en français. Les accents, harakat et la ponctuation sont ignorés.
+
+| Intention | Exemples | Effet |
+|---|---|---|
+| répète | « عاود », « 3awed », « répète », « redis » (la phrase entière, sans autre mot utile) | relit la dernière réponse de la session, **sans appel au modèle ni photo analysée** ; sans réponse précédente : « ما عندي حتى جواب نعاودو. » |
+| billets | « فلوس », « دينار », « flous », « billet », « argent » | prompt spécialisé dinars, sans détecteur ni historique ; `intent` = `money` |
+| lecture | « اقرالي », « المكتوب », « a9ra », « lis », « qu'est-ce qui est écrit » | prompt de lecture ; `intent` = `read_text` |
+| lieu | « وصفلي », « البلاصة », « وين انا », « wasfli », « décris », « où suis-je » | prompt de description du lieu ; `intent` = `place` |
+| (autre) | tout le reste | prompt général, avec l'historique de la session |
+
+Ordre de priorité : répète > billets > lecture > lieu (« عاود اقرالي » = lecture). Tester : `backend/.venv/Scripts/python tests/test_router.py` (49 phrases) ; latence réelle par intention : `backend/.venv/Scripts/python tests/test_intents.py --pause 40` (serveur lancé, 4 appels au modèle).
 
 ```bash
 curl http://localhost:8000/api/assistant/ask \

@@ -12,7 +12,7 @@ from openai import OpenAI
 
 from app import config
 from app.clients import make_client, with_rate_limit_retry
-from app.prompts import SYSTEM_PROMPT, build_user_prompt
+from app.prompts import build_user_prompt, system_prompt
 
 log = logging.getLogger("basira")
 _client: OpenAI | None = None
@@ -31,19 +31,20 @@ def _create_with_retry(**kwargs):
 
 def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | None = None,
             on_sentence: Callable[[str, str], None] | None = None, detections: list[dict] | None = None,
-            history: list[dict] | None = None) -> dict:
+            history: list[dict] | None = None, task: str | None = None) -> dict:
     """Envoie l'image + la question, renvoie la réponse JSON du modèle sous forme de dict.
 
     on_sentence(texte, langue) : si fourni, la réponse est demandée en streaming et chaque phrase
     de "spoken" est transmise dès qu'elle est complète, avant la fin du JSON.
     detections / history : positions mesurées par YOLOE et derniers échanges (voir build_user_prompt).
+    task : prompt spécialisé choisi par le routeur (« money », « read », « describe »), sinon prompt général.
     """
     image_url = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
     extra = {"reasoning_effort": config.VLM_REASONING_EFFORT} if config.VLM_REASONING_EFFORT else None
     kwargs = dict(
         model=config.VLM_MODEL,
         messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt(task)},
             {"role": "user", "content": [
                 {"type": "image_url", "image_url": {"url": image_url}},
                 {"type": "text", "text": build_user_prompt(question, language, detections, scan_note, history)},
