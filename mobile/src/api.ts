@@ -1,0 +1,66 @@
+// Appels au backend (contrat complet dans docs/API.md).
+import { BACKEND_URL, Language, PREFERRED_LANGUAGE, REQUEST_TIMEOUT_MS } from './config';
+import { File } from 'expo-file-system';
+import type { Frame } from './frame';
+
+// Seuls les champs utilisés par l'appli pour l'instant.
+export type AskResult = {
+  success: boolean;
+  language: Language;
+  frame_ok: boolean;
+  spoken_response: string;
+  display_text: string | null;
+  latency_ms: number;
+};
+
+// 'network' : backend injoignable ou trop lent. 'server' : le backend a répondu une erreur.
+export class ApiError extends Error {
+  constructor(public kind: 'network' | 'server', public status?: number) {
+    super(kind);
+  }
+}
+
+// Fichier local à mettre dans un FormData. Depuis Expo SDK 58, le fetch global est expo/fetch :
+// il refuse l'ancien format React Native { uri, name, type } mais accepte un File d'expo-file-system
+// (nom et type MIME déduits du fichier).
+function localFile(uri: string) {
+  return new File(uri) as unknown as Blob;
+}
+
+async function request(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${BACKEND_URL}${path}`, { ...init, signal: controller.signal });
+    if (!res.ok) throw new ApiError('server', res.status);
+    return res;
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    // Visible dans le terminal de `npx expo start` (aucun contenu, juste l'erreur technique).
+    console.warn(`[api] ${path} a échoué :`, String(e));
+    throw new ApiError('network');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function askAssistant(frame: Frame, audioUri: string | null): Promise<AskResult> {
+  const form = new FormData();
+  form.append('image', localFile(frame.uri));
+  if (audioUri) form.append('audio', localFile(audioUri));
+  form.append('language', PREFERRED_LANGUAGE);
+  form.append('camera_source', frame.source);
+  // Pas d'en-tête Content-Type : fetch le calcule lui-même (avec la frontière multipart).
+  const res = await request('/api/assistant/ask', { method: 'POST', body: form }, REQUEST_TIMEOUT_MS);
+  return res.json();
+}
+
+// Vérifie au démarrage que le backend est joignable.
+export async function backendReachable(): Promise<boolean> {
+  try {
+    await request('/api/health', {}, 5000);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -1,0 +1,63 @@
+// Synthèse vocale + messages de l'appli.
+import * as Speech from 'expo-speech';
+import { Language, PREFERRED_LANGUAGE } from './config';
+
+// La derja est écrite en lettres arabes : elle est lue par la voix arabe d'Android.
+const VOICE_LANGUAGE: Record<Language, string> = { derja: 'ar', ar: 'ar', fr: 'fr-FR' };
+
+// Coupe ce qui est en cours, puis parle. La promesse se résout quand la phrase est finie
+// (ou interrompue), pour pouvoir enchaîner.
+export async function say(text: string, language: Language = PREFERRED_LANGUAGE): Promise<void> {
+  await Speech.stop();
+  return new Promise((resolve) => {
+    Speech.speak(text, {
+      language: VOICE_LANGUAGE[language],
+      onDone: () => resolve(),
+      onStopped: () => resolve(),
+      onError: () => resolve(),
+    });
+  });
+}
+
+export function stopSpeaking(): Promise<void> {
+  return Speech.stop();
+}
+
+type Message = 'ready' | 'looking' | 'network' | 'server' | 'permissions' | 'camera' | 'label' | 'hint';
+
+const MESSAGES: Record<Language, Record<Message, string>> = {
+  derja: {
+    ready: 'بصيرة واجدة. اضغط مطوّل على الشاشة باش تحكي.',
+    looking: 'خلّيني نشوف.',
+    network: 'ما نجّمتش نوصل للسيرفور. ثبّت في الويفي وعاود.',
+    server: 'صار مشكل، عاود بعد شوية.',
+    permissions: 'لازمني الكاميرا والميكرو باش نخدم.',
+    camera: 'الكاميرا ما خدمتش، عاود.',
+    label: 'بصيرة',
+    hint: 'اضغط مطوّل باش تحكي، وسيّب باش نشوف.',
+  },
+  ar: {
+    ready: 'بصيرة جاهزة. اضغط مطوّلًا على الشاشة للتحدّث.',
+    looking: 'لحظة، أنظر.',
+    network: 'تعذّر الاتصال بالخادم. تحقّق من الويفي وأعد المحاولة.',
+    server: 'حدث خطأ، أعد المحاولة بعد قليل.',
+    permissions: 'أحتاج إلى الكاميرا والميكروفون لأعمل.',
+    camera: 'تعذّر تشغيل الكاميرا، أعد المحاولة.',
+    label: 'بصيرة',
+    hint: 'اضغط مطوّلًا للتحدّث، ثم اترك لألتقط الصورة.',
+  },
+  fr: {
+    ready: "Basira est prête. Appui long sur l'écran pour parler.",
+    looking: 'Je regarde.',
+    network: "Je n'arrive pas à joindre le serveur. Vérifie le Wi-Fi et réessaie.",
+    server: 'Un problème est survenu, réessaie dans un instant.',
+    permissions: "J'ai besoin de la caméra et du micro pour fonctionner.",
+    camera: "La caméra n'a pas marché, réessaie.",
+    label: 'Basira',
+    hint: 'Appui long pour parler, relâche pour que je regarde.',
+  },
+};
+
+export function message(key: Message): string {
+  return MESSAGES[PREFERRED_LANGUAGE][key];
+}
