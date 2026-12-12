@@ -6,8 +6,9 @@ import base64
 import json
 import logging
 import re
+import time
 
-from openai import OpenAI
+from openai import OpenAI, RateLimitError
 
 from app import config
 from app.prompts import SYSTEM_PROMPT, build_user_prompt
@@ -28,10 +29,28 @@ def _get_client() -> OpenAI:
     return _client
 
 
+# Quota gratuit (Groq : tokens par minute) : si le fournisseur demande d'attendre
+# quelques secondes, on attend une fois plutôt que d'échouer.
+MAX_RATE_LIMIT_WAIT_S = 10
+
+
+def _create_with_retry(**kwargs):
+    try:
+        return _get_client().chat.completions.create(**kwargs)
+    except RateLimitError as exc:
+        wait = float(exc.response.headers.get("retry-after") or MAX_RATE_LIMIT_WAIT_S + 1)
+        if wait > MAX_RATE_LIMIT_WAIT_S:
+            raise
+        log.warning("Quota VLM atteint, nouvel essai dans %.0f s", wait)
+        time.sleep(wait)
+        return _get_client().chat.completions.create(**kwargs)
+
+
 def ask_vlm(jpeg: bytes, question: str | None, language: str) -> dict:
     """Envoie l'image + la question, renvoie la réponse JSON du modèle sous forme de dict."""
     image_url = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
-    completion = _get_client().chat.completions.create(
+    extra = {"reasoning_effort": config.VLM_REASONING_EFFORT} if config.VLM_REASONING_EFFORT else None
+    completion = _create_with_retry(
         model=config.VLM_MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -42,7 +61,10 @@ def ask_vlm(jpeg: bytes, question: str | None, language: str) -> dict:
         ],
         temperature=0.2,
         max_tokens=config.VLM_MAX_TOKENS,
+        extra_body=extra,
     )
+    if completion.usage:  # nombre de tokens seulement, jamais le contenu
+        log.info("VLM tokens : %d entrée + %d sortie", completion.usage.prompt_tokens, completion.usage.completion_tokens)
     return parse_answer(completion.choices[0].message.content or "")
 
 

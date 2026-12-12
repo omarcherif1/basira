@@ -11,6 +11,10 @@ VLM_API_KEY = os.getenv("VLM_API_KEY", "")
 VLM_MODEL = os.getenv("VLM_MODEL", "qwen3-vl")
 VLM_TIMEOUT = float(os.getenv("VLM_TIMEOUT", "20"))
 VLM_MAX_TOKENS = int(os.getenv("VLM_MAX_TOKENS", "600"))
+# Modèles « hybrides » (réflexion activable) : "none" coupe la réflexion, plus rapide. Vide = non envoyé.
+VLM_REASONING_EFFORT = os.getenv("VLM_REASONING_EFFORT", "")
+# Côté le plus long de l'image envoyée au modèle : plus petit = moins de tokens (quota gratuit).
+VLM_IMAGE_SIZE = int(os.getenv("VLM_IMAGE_SIZE", "1024"))
 
 STT_BASE_URL = os.getenv("STT_BASE_URL", "")
 STT_API_KEY = os.getenv("STT_API_KEY", "")

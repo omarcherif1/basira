@@ -71,7 +71,7 @@ def run_ask(img: np.ndarray, audio: bytes, audio_name: str, question: str | None
     # 2. Modèle vision-langage (image réduite à 1024 px)
     t = time.perf_counter()
     try:
-        answer = ask_vlm(resize_for_vlm(img), transcript, language)
+        answer = ask_vlm(resize_for_vlm(img, config.VLM_IMAGE_SIZE), transcript, language)
     except Exception as exc:
         log.error("VLM en échec : %s", exc)
         steps["vlm"] = _ms(t)
