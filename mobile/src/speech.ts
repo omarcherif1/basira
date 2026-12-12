@@ -1,6 +1,7 @@
 // Synthèse vocale + messages de l'appli.
 import * as Speech from 'expo-speech';
 import { Language, PREFERRED_LANGUAGE } from './config';
+import { stopWaiting } from './waiting';
 
 // La derja est écrite en lettres arabes : elle est lue par la voix arabe d'Android.
 const VOICE_LANGUAGE: Record<Language, string> = { derja: 'ar', ar: 'ar', fr: 'fr-FR' };
@@ -8,15 +9,23 @@ const VOICE_LANGUAGE: Record<Language, string> = { derja: 'ar', ar: 'ar', fr: 'f
 // Coupe ce qui est en cours, puis parle. La promesse se résout quand la phrase est finie
 // (ou interrompue), pour pouvoir enchaîner.
 // onStart : appelé quand le son commence vraiment (mesure du « temps jusqu'au premier son »).
+// Le son d'attente continue jusqu'à ce que la voix démarre, puis s'arrête.
 export async function say(text: string, language: Language = PREFERRED_LANGUAGE, onStart?: () => void): Promise<void> {
   await Speech.stop();
   return new Promise((resolve) => {
+    const end = () => {
+      stopWaiting();
+      resolve();
+    };
     Speech.speak(text, {
       language: VOICE_LANGUAGE[language],
-      onStart,
-      onDone: () => resolve(),
-      onStopped: () => resolve(),
-      onError: () => resolve(),
+      onStart: () => {
+        stopWaiting();
+        onStart?.();
+      },
+      onDone: end,
+      onStopped: end,
+      onError: end,
     });
   });
 }
@@ -30,12 +39,11 @@ export function stopSpeaking(): Promise<void> {
 }
 
 type Message =
-  | 'ready' | 'looking' | 'network' | 'server' | 'permissions' | 'camera' | 'label' | 'hint' | 'guideStop';
+  | 'ready' | 'network' | 'server' | 'permissions' | 'camera' | 'label' | 'hint' | 'guideStop';
 
 const MESSAGES: Record<Language, Record<Message, string>> = {
   derja: {
     ready: 'بصيرة واجدة. اضغط مطوّل على الشاشة باش تحكي.',
-    looking: 'خلّيني نشوف.',
     network: 'ما نجّمتش نوصل للسيرفور. ثبّت في الويفي وعاود.',
     server: 'صار مشكل، عاود بعد شوية.',
     permissions: 'لازمني الكاميرا والميكرو باش نخدم.',
@@ -46,7 +54,6 @@ const MESSAGES: Record<Language, Record<Message, string>> = {
   },
   ar: {
     ready: 'بصيرة جاهزة. اضغط مطوّلًا على الشاشة للتحدّث.',
-    looking: 'لحظة، أنظر.',
     network: 'تعذّر الاتصال بالخادم. تحقّق من الويفي وأعد المحاولة.',
     server: 'حدث خطأ، أعد المحاولة بعد قليل.',
     permissions: 'أحتاج إلى الكاميرا والميكروفون لأعمل.',
@@ -57,7 +64,6 @@ const MESSAGES: Record<Language, Record<Message, string>> = {
   },
   fr: {
     ready: "Basira est prête. Appui long sur l'écran pour parler.",
-    looking: 'Je regarde.',
     network: "Je n'arrive pas à joindre le serveur. Vérifie le Wi-Fi et réessaie.",
     server: 'Un problème est survenu, réessaie dans un instant.',
     permissions: "J'ai besoin de la caméra et du micro pour fonctionner.",

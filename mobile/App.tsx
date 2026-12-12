@@ -22,6 +22,7 @@ import { getFrame, setPhoneCamera } from './src/frame';
 import { fileKb, perfLog } from './src/perf';
 import { runScan } from './src/scan';
 import { isSpeaking, message, say, stopSpeaking } from './src/speech';
+import { startWaiting, stopWaiting } from './src/waiting';
 
 // Mono et 64 kb/s : largement suffisant pour la voix, fichier deux fois plus léger.
 const RECORDING: RecordingOptions = { ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64000 };
@@ -65,6 +66,7 @@ export default function App() {
     setPhase('listening');
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
+      stopWaiting();
       await stopSpeaking();
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
@@ -78,23 +80,32 @@ export default function App() {
   }
 
   async function finishListening() {
+    const released = Date.now();
     const started = recordingStart.current;
     recordingStart.current = null;
     // Relâché avant la fin du démarrage : on attend qu'il soit prêt avant d'arrêter.
     if (!started || !(await started)) return;
 
     setPhase('thinking');
-    const released = Date.now();
+    Haptics.selectionAsync();
     let guide: Guide | null = null;
     let guideLanguage: Language = 'derja';
     let guideQuestion = '';
+    let stopMs = -1;
+    let firstSoundMs = -1;
     try {
-      const [, firstFrame] = await Promise.all([recorder.stop(), getFrame()]);
+      // Le son d'attente part dès que le micro est coupé (pour ne pas l'enregistrer),
+      // pendant que la photo se prend en parallèle.
+      const stopped = recorder.stop().then(() => {
+        stopMs = Date.now() - released;
+        startWaiting(() => {
+          firstSoundMs = Date.now() - released;
+        });
+      });
+      const [, firstFrame] = await Promise.all([stopped, getFrame()]);
       const audioUri = recorder.uri;
       const captureMs = Date.now() - released;
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
-      Haptics.selectionAsync();
-      say(message('looking'));
 
       let frame = firstFrame;
       for (let attempt = 0; ; attempt++) {
@@ -104,13 +115,14 @@ export default function App() {
         const perf = {
           capture_ms: captureMs, request_ms: requestMs, server_ms: answer.latency_ms,
           network_ms: requestMs - answer.latency_ms, img_kb: fileKb(frame.uri), audio_kb: fileKb(audioUri),
-          attempt, frame_ok: answer.frame_ok,
+          attempt, frame_ok: answer.frame_ok, recorder_stop_ms: stopMs, first_sound_ms: firstSoundMs,
         };
         const logFirstAudio = () => perfLog('ask', { ...perf, first_audio_ms: Date.now() - released });
         // Photo floue ou sombre : on lit le conseil de cadrage, on reprend une photo
         // et on renvoie la même question.
         if (!answer.frame_ok && attempt < MAX_FRAME_RETRIES) {
           await say(answer.spoken_response, answer.language, logFirstAudio);
+          startWaiting();
           frame = await getFrame();
           continue;
         }
@@ -151,7 +163,7 @@ export default function App() {
       if (frames.length === 0) throw new Error('no-frames');
       setPhase('thinking');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); // « c'est fini »
-      say(message('looking'));
+      startWaiting();
       const sent = Date.now();
       const summary = await guideScan(frames, guide, question, language);
       const requestMs = Date.now() - sent;
