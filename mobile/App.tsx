@@ -16,9 +16,11 @@ import {
 } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 
-import { ApiError, askAssistantStream, backendReachable, guideScan, guideTick, type Guide } from './src/api';
+import {
+  ApiError, askAssistantStream, backendReachable, guideScan, guideTick, newRequestId, sendFrame, type Guide,
+} from './src/api';
 import { GUIDE_MAX_MS, GUIDE_REPEAT_MS, Language, MAX_FRAME_RETRIES } from './src/config';
-import { getFrame, setPhoneCamera } from './src/frame';
+import { getFrame, setPhoneCamera, type Frame } from './src/frame';
 import { fileKb, perfLog } from './src/perf';
 import { runScan } from './src/scan';
 import { isSpeaking, message, say, sayNext, stopSpeaking } from './src/speech';
@@ -28,6 +30,9 @@ import { startWaiting, stopWaiting } from './src/waiting';
 const RECORDING: RecordingOptions = { ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64000 };
 
 type Phase = 'idle' | 'listening' | 'thinking' | 'scanning' | 'guiding';
+
+// Photo prise à l'appui. state : pending = capture ou envoi en cours, sent = sur le serveur, failed = à reprendre.
+type EarlyPhoto = { requestId: string; frame: Frame | null; state: 'pending' | 'sent' | 'failed'; uploadMs: number };
 
 export default function App() {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -41,6 +46,7 @@ export default function App() {
   const scanning = useRef(false); // passe à false pour finir le tour de la salle (tap)
   const scanStartedAt = useRef(0);
   const answering = useRef<AbortController | null>(null); // réponse en cours (flux), à couper si besoin
+  const earlyPhoto = useRef<EarlyPhoto | null>(null); // photo de la question en cours, partie dès l'appui
 
   function setPhase(next: Phase) {
     phaseRef.current = next;
@@ -67,6 +73,7 @@ export default function App() {
     else if (phaseRef.current !== 'idle') return false;
     setPhase('listening');
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    sendPhotoEarly();
     try {
       await interruptAnswer();
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -78,6 +85,28 @@ export default function App() {
       say(message('permissions'));
       return false;
     }
+  }
+
+  // Dès l'appui, pendant que la personne parle : photo, puis envoi au serveur qui la prépare.
+  // Au relâchement, il ne restera que l'audio à envoyer.
+  function sendPhotoEarly() {
+    const pressedAt = Date.now();
+    const photo: EarlyPhoto = { requestId: newRequestId(), frame: null, state: 'pending', uploadMs: -1 };
+    earlyPhoto.current = photo;
+    getFrame()
+      .then((frame) => {
+        photo.frame = frame;
+        return sendFrame(frame, photo.requestId);
+      })
+      .then(
+        () => {
+          photo.state = 'sent';
+          photo.uploadMs = Date.now() - pressedAt;
+        },
+        () => {
+          photo.state = 'failed';
+        },
+      );
   }
 
   async function finishListening() {
@@ -96,16 +125,21 @@ export default function App() {
     let firstSoundMs = -1;
     let abort: AbortController | null = null;
     try {
-      // Le son d'attente part dès que le micro est coupé (pour ne pas l'enregistrer),
-      // pendant que la photo se prend en parallèle.
+      // Le son d'attente part dès que le micro est coupé (pour ne pas l'enregistrer).
       const stopped = recorder.stop().then(() => {
         stopMs = Date.now() - released;
         startWaiting(() => {
           firstSoundMs = Date.now() - released;
         });
       });
-      const [, firstFrame] = await Promise.all([stopped, getFrame()]);
+      await stopped;
       const audioUri = recorder.uri;
+      // La photo est partie dès l'appui (si elle est encore en route, le serveur l'attend).
+      // Seulement si sa capture ou son envoi a échoué, on en prend une maintenant.
+      const early = earlyPhoto.current;
+      earlyPhoto.current = null;
+      const photoState = early?.state ?? 'none';
+      let photo: Frame | string = early && early.state !== 'failed' ? early.requestId : await getFrame();
       const captureMs = Date.now() - released;
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       // À partir d'ici, un nouvel appui long ou un tap coupe la réponse (voir interruptAnswer).
@@ -113,12 +147,14 @@ export default function App() {
       abort = ctrl;
       answering.current = ctrl;
 
-      let frame = firstFrame;
       for (let attempt = 0; ; attempt++) {
         const sent = Date.now();
+        const imageUri = typeof photo === 'string' ? early?.frame?.uri : photo.uri;
         const perf: Record<string, string | number | boolean> = {
-          capture_ms: captureMs, img_kb: fileKb(frame.uri), audio_kb: fileKb(audioUri), attempt,
+          capture_ms: captureMs, img_kb: imageUri ? fileKb(imageUri) : -1, audio_kb: fileKb(audioUri), attempt,
           recorder_stop_ms: stopMs, first_sound_ms: firstSoundMs, stream: true,
+          // sent = photo déjà sur le serveur au relâchement ; pending = encore en route ; failed/none = prise au relâchement
+          photo_state: attempt === 0 ? photoState : 'retry',
         };
         // Une ligne [perf] quand on a les deux : le début de la voix et la réponse complète.
         let missing = 2;
@@ -131,7 +167,7 @@ export default function App() {
         // Chaque phrase est lue dès qu'elle arrive ; les suivantes se mettent à la file.
         let sentences = 0;
         let speech: Promise<void> = Promise.resolve();
-        const answer = await askAssistantStream(frame, audioUri, (text, language) => {
+        const answer = await askAssistantStream(photo, audioUri, (text, language) => {
           if (ctrl.signal.aborted) return; // réponse coupée : plus rien ne doit être lu
           const first = sentences++ === 0;
           if (first) perf.first_sentence_ms = Date.now() - released;
@@ -140,7 +176,7 @@ export default function App() {
         const requestMs = Date.now() - sent;
         Object.assign(perf, {
           request_ms: requestMs, server_ms: answer.latency_ms, network_ms: requestMs - answer.latency_ms,
-          frame_ok: answer.frame_ok, sentences,
+          frame_ok: answer.frame_ok, sentences, photo_upload_ms: early?.uploadMs ?? -1,
         });
         logWhenComplete();
         // Pas de phrase en flux (image floue, audio non compris…) : on lit la réponse complète.
@@ -152,7 +188,7 @@ export default function App() {
           await speech;
           if (ctrl.signal.aborted) return;
           startWaiting();
-          frame = await getFrame();
+          photo = await getFrame();
           continue;
         }
         setLastAnswer(answer.display_text ?? answer.spoken_response);

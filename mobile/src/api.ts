@@ -67,20 +67,40 @@ export async function askAssistant(frame: Frame, audioUri: string | null): Promi
   return res.json();
 }
 
+// Identifiant qui relie la photo (envoyée dès l'appui) à l'audio (envoyé au relâchement).
+export function newRequestId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// Photo envoyée pendant que la personne parle : le serveur la prépare en attendant l'audio.
+export async function sendFrame(frame: Frame, requestId: string): Promise<void> {
+  const form = new FormData();
+  form.append('image', localFile(frame.uri));
+  form.append('request_id', requestId);
+  form.append('camera_source', frame.source);
+  await request('/api/assistant/frame', { method: 'POST', body: form }, REQUEST_TIMEOUT_MS);
+}
+
 // Même question que askAssistant, mais la réponse arrive phrase par phrase (/api/assistant/ask/stream) :
 // onSentence est appelé dès qu'une phrase est prête, la promesse rend la réponse complète à la fin.
+// photo : la photo elle-même, ou le request_id d'une photo déjà partie avec sendFrame
+// (si elle n'est pas encore arrivée, le serveur l'attend).
 // signal : pour abandonner (nouvelle question, tap) ; le délai max couvre toute la lecture du flux.
 export async function askAssistantStream(
-  frame: Frame,
+  photo: Frame | string,
   audioUri: string | null,
   onSentence: (text: string, language: Language) => void,
   signal: AbortSignal,
 ): Promise<AskResult> {
   const form = new FormData();
-  form.append('image', localFile(frame.uri));
+  if (typeof photo === 'string') {
+    form.append('request_id', photo);
+  } else {
+    form.append('image', localFile(photo.uri));
+    form.append('camera_source', photo.source);
+  }
   if (audioUri) form.append('audio', localFile(audioUri));
   form.append('language', PREFERRED_LANGUAGE);
-  form.append('camera_source', frame.source);
   if (signal.aborted) throw new ApiError('network');
 
   const controller = new AbortController();

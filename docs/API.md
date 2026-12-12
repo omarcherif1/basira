@@ -1,4 +1,4 @@
-# API Basira — v0.4
+# API Basira — v0.5
 
 Contrat entre le mobile et le backend. Les schémas de référence sont dans [backend/app/schemas.py](../backend/app/schemas.py) : toute modification doit être reportée ici.
 
@@ -27,6 +27,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir 
 | GET | `/api/health` | ✅ |
 | POST | `/api/assistant/ask` | ✅ maquette + réel (VLM, Whisper, Frame Agent) |
 | POST | `/api/assistant/ask/stream` | ✅ même chose, réponse phrase par phrase (utilisée par l'appli) |
+| POST | `/api/assistant/frame` | ✅ photo envoyée dès l'appui, reliée ensuite à l'audio par `request_id` |
 | POST | `/api/guide/tick` | ✅ guidage temps réel (détecteur local YOLOE, sans quota) |
 | POST | `/api/context/tick` | 🟡 squelette (P1), renvoie toujours `event: "none"` |
 
@@ -141,7 +142,28 @@ Mêmes champs que `/api/assistant/ask`, mais la réponse arrive **en flux** (`ap
 curl -N -X POST http://localhost:8000/api/assistant/ask/stream -F "image=@photo.jpg" -F "question=<question.txt" -F "language=derja"
 ```
 
-Comparer avec `/ask` (temps jusqu'à la première phrase) : `backend/.venv/Scripts/python -X utf8 tests/test_stream.py`.
+Comparer les modes (temps jusqu'à la première phrase) : `backend/.venv/Scripts/python -X utf8 tests/test_stream.py --modes ask,stream,prefetch`.
+
+### POST /api/assistant/frame
+
+L'appli prend la photo **dès l'appui** et l'envoie ici pendant que la personne parle ; au relâchement, elle n'envoie que l'audio à `/api/assistant/ask/stream` (ou `/ask`) avec le même `request_id` et **sans** `image`.
+
+| Champ (multipart) | Type | Rôle |
+|---|---|---|
+| `image` | fichier | Photo JPEG ou PNG |
+| `request_id` | texte | Identifiant choisi par l'appli (8 à 64 caractères : lettres, chiffres, `-`, `_`) |
+| `camera_source` | `phone` | Source de l'image |
+
+- Le serveur prépare la photo tout de suite (décodage, Frame Agent, image réduite pour le modèle), puis lance YOLOE ; la question n'attend jamais YOLOE.
+- Réponse : `{"request_id": "...", "frame_ok": true, "latency_ms": 70}` (`latency_ms` = photo prête).
+- **L'audio arrive avant la photo :** `/ask` attend la photo jusqu'à 10 s (`latency_steps.frame_wait`), sinon 422 « Photo introuvable ».
+- La photo reste **en mémoire seulement**, 60 s au plus, et sert une seule fois.
+- `/ask` et `/ask/stream` acceptent toujours `image` directement (contrat inchangé) ; il faut l'un ou l'autre.
+
+```bash
+curl -X POST http://localhost:8000/api/assistant/frame -F "image=@photo.jpg" -F "request_id=essai-0001"
+curl -N -X POST http://localhost:8000/api/assistant/ask/stream -F "request_id=essai-0001" -F "question=<question.txt" -F "language=derja"
+```
 
 ### POST /api/guide/tick
 

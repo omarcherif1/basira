@@ -16,14 +16,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from starlette.datastructures import UploadFile as ReceivedFile  # classe réellement reçue
 
-from app import config
+from app import config, prefetch
 from app.assistant import run_ask, run_scan
-from app.frame import check_frame, decode_image, frame_hint
+from app.frame import decode_image, frame_hint
 from app.mock import mock_ask
 from app.guide import OBSTACLES, guide_step
 from app.schemas import AskResponse, CameraSource, ContextTickResponse, GuideTickResponse, Language
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -94,32 +94,80 @@ def health():
     return {"status": "ok", "version": VERSION, "mock_mode": config.MOCK_MODE}
 
 
-class AskInput:
-    """Entrées de /ask lues et décodées en mémoire (avant toute réponse, pour pouvoir renvoyer un 422)."""
+REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 
-    def __init__(self, image: UploadFile, audio, question: str | None, language: str, camera_source: str):
+
+@app.post("/api/assistant/frame")
+def assistant_frame(
+    image: UploadFile = File(..., description="Photo JPEG ou PNG, prise dès l'appui sur le bouton"),
+    request_id: str = Form(..., description="Identifiant choisi par l'appli, renvoyé ensuite avec l'audio"),
+    camera_source: CameraSource = Form("phone"),
+):
+    """Photo envoyée pendant que la personne parle : préparée tout de suite, gardée en mémoire (60 s max)
+    jusqu'à ce que /api/assistant/ask(/stream) la réclame avec le même request_id."""
+    start = time.perf_counter()
+    if not REQUEST_ID.fullmatch(request_id):
+        raise HTTPException(422, "request_id invalide (8 à 64 caractères : lettres, chiffres, - ou _).")
+    steps: dict[str, int] = {}
+    raw = read_image(image)
+    frame = prefetch.prepare(raw, camera_source, steps)
+    if frame is None:
+        raise HTTPException(422, "Image illisible.")
+    prefetch.put(request_id, frame)
+    ready_ms = _ms(start)
+
+    # YOLOE après coup : la question ne l'attend pas (détections gardées pour la suite).
+    if frame.check.ok:
+        try:
+            from app import detector
+            frame.detections = detector.detect(frame.img, list(OBSTACLES), steps)
+        except Exception as exc:
+            log.warning("Détecteur indisponible pour la photo préparée : %s", exc)
+    log_perf("frame", steps, _ms(start), ready_ms=ready_ms, source=camera_source, img_kb=frame.raw_kb,
+             img_px=f"{frame.img.shape[1]}x{frame.img.shape[0]}", frame_check=frame.check.problem or "ok",
+             detections=len(frame.detections or []))
+    return {"request_id": request_id, "frame_ok": frame.check.ok, "latency_ms": ready_ms}
+
+
+class AskInput:
+    """Entrées de /ask lues en mémoire avant toute réponse (pour pouvoir renvoyer un 422).
+
+    La photo vient soit du champ `image` (comme avant), soit de /api/assistant/frame via `request_id`.
+    """
+
+    def __init__(self, image, audio, question: str | None, language: str, camera_source: str,
+                 request_id: str | None):
         self.start = time.perf_counter()
         self.steps: dict[str, int] = {}
-        self.raw = read_image(image)
-        self.img = decode_image(self.raw)
-        if self.img is None:
-            raise HTTPException(422, "Image illisible.")
         if not isinstance(audio, ReceivedFile):
             audio = None  # champ absent ou vide = pas d'audio
         self.audio = audio.file.read() if audio else b""
         self.audio_name = audio.filename if audio else ""
-        self.question, self.language, self.camera_source = question, language, camera_source
-        self.steps["decode"] = _ms(self.start)
+        self.question, self.language = question, language
+        self.prefetched = not isinstance(image, ReceivedFile)
+
+        if not self.prefetched:
+            frame = prefetch.prepare(read_image(image), camera_source, self.steps)
+            if frame is None:
+                raise HTTPException(422, "Image illisible.")
+        elif request_id and REQUEST_ID.fullmatch(request_id):
+            # La photo a pu partir avant l'audio sans être encore arrivée : on l'attend.
+            t = time.perf_counter()
+            frame = prefetch.take(request_id)
+            self.steps["frame_wait"] = _ms(t)
+            if frame is None:
+                raise HTTPException(422, "Photo introuvable pour ce request_id (jamais reçue ou expirée).")
+        else:
+            raise HTTPException(422, "Il faut une image, ou le request_id d'une photo envoyée à /api/assistant/frame.")
+        self.frame = frame
+        self.camera_source = frame.camera_source
 
 
 def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] | None = None) -> AskResponse:
-    """Frame Agent puis pipeline réel (ou maquette). Partagé par /ask et /ask/stream."""
-    # Frame Agent : image floue ou mal exposée -> consigne de cadrage, sans appeler le modèle.
-    t = time.perf_counter()
-    check = check_frame(q.img)
-    q.steps["frame"] = _ms(t)
-
+    """Frame Agent (déjà fait par prefetch.prepare) puis pipeline réel ou maquette. Partagé par /ask et /ask/stream."""
+    check = q.frame.check
     if not check.ok:
+        # Image floue ou mal exposée -> consigne de cadrage, sans appeler le modèle.
         spoken, display = frame_hint(check.problem, q.language)
         response = AskResponse(intent=None, language=q.language, camera_source=q.camera_source,
                                transcript=q.question, frame_ok=False, frame_hint=spoken,
@@ -127,8 +175,8 @@ def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] 
     elif config.MOCK_MODE:
         response = mock_ask(q.question, bool(q.audio), q.language, q.camera_source)
     else:
-        response = run_ask(q.img, q.audio, q.audio_name, q.question, q.language, q.camera_source, q.steps,
-                           on_sentence=on_sentence)
+        response = run_ask(q.frame.vlm_jpeg, q.audio, q.audio_name, q.question, q.language, q.camera_source,
+                           q.steps, on_sentence=on_sentence)
 
     if response.guide:
         # Prépare le vocabulaire du détecteur pendant que la personne fait le tour de la salle.
@@ -136,32 +184,40 @@ def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] 
         threading.Thread(target=_prepare_detector, args=(labels,), daemon=True).start()
     response.latency_steps = q.steps
     response.latency_ms = _ms(q.start)
+    img = q.frame.img
     log_perf(route, q.steps, response.latency_ms, intent=response.intent, lang=response.language,
-             source=q.camera_source, frame_check=check.problem or "ok", blur=round(check.blur_score),
-             lum=round(check.brightness), img_kb=len(q.raw) // 1024, img_px=f"{q.img.shape[1]}x{q.img.shape[0]}",
-             audio_kb=len(q.audio) // 1024, guide=bool(response.guide), mock=config.MOCK_MODE)
+             source=q.camera_source, prefetched=q.prefetched, frame_check=check.problem or "ok",
+             blur=round(check.blur_score), lum=round(check.brightness), img_kb=q.frame.raw_kb,
+             img_px=f"{img.shape[1]}x{img.shape[0]}", audio_kb=len(q.audio) // 1024, guide=bool(response.guide),
+             mock=config.MOCK_MODE)
     return response
+
+
+_IMAGE_DOC = "Photo JPEG ou PNG (ou rien si request_id)"
+_REQUEST_ID_DOC = "Identifiant d'une photo déjà envoyée à /api/assistant/frame (à la place de image)"
 
 
 @app.post("/api/assistant/ask", response_model=AskResponse)
 def assistant_ask(
-    image: UploadFile = File(..., description="Photo JPEG ou PNG"),
-    # `str` accepté : la page /docs envoie « audio= » (chaîne vide) quand aucun fichier n'est choisi.
+    # `str` accepté : la page /docs envoie « image= » / « audio= » (chaîne vide) quand aucun fichier n'est choisi.
+    image: UploadFile | str | None = File(None, description=_IMAGE_DOC),
     audio: UploadFile | str | None = File(None, description="Question vocale (m4a, wav…)"),
     question: str | None = Form(None, description="Question texte, si pas d'audio"),
     language: Language = Form("derja"),
     camera_source: CameraSource = Form("phone"),
+    request_id: str | None = Form(None, description=_REQUEST_ID_DOC),
 ):
-    return answer_ask(AskInput(image, audio, question, language, camera_source), "ask")
+    return answer_ask(AskInput(image, audio, question, language, camera_source, request_id), "ask")
 
 
 @app.post("/api/assistant/ask/stream")
 def assistant_ask_stream(
-    image: UploadFile = File(..., description="Photo JPEG ou PNG"),
+    image: UploadFile | str | None = File(None, description=_IMAGE_DOC),
     audio: UploadFile | str | None = File(None, description="Question vocale (m4a, wav…)"),
     question: str | None = Form(None, description="Question texte, si pas d'audio"),
     language: Language = Form("derja"),
     camera_source: CameraSource = Form("phone"),
+    request_id: str | None = Form(None, description=_REQUEST_ID_DOC),
 ):
     """Même entrée que /ask, réponse en flux NDJSON (une ligne JSON par événement) :
 
@@ -171,7 +227,7 @@ def assistant_ask_stream(
     - {"type": "error"} : échec inattendu côté serveur.
     S'il n'y a eu aucun « sentence » (image floue, audio non compris…), lire final.spoken_response.
     """
-    q = AskInput(image, audio, question, language, camera_source)
+    q = AskInput(image, audio, question, language, camera_source, request_id)
     events: queue.Queue = queue.Queue()
 
     def on_sentence(text: str, lang: str):

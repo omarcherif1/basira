@@ -49,10 +49,11 @@ def _valid(model, data):
         return None
 
 
-def run_ask(img: np.ndarray, audio: bytes, audio_name: str, question: str | None,
+def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None,
             language: str, camera_source: str, steps: dict[str, int],
             on_sentence: Callable[[str, str], None] | None = None) -> AskResponse:
-    """on_sentence : si fourni, chaque phrase de la réponse lui est transmise dès qu'elle est prête."""
+    """vlm_jpeg : la photo déjà réduite pour le VLM (prefetch.prepare).
+    on_sentence : si fourni, chaque phrase de la réponse lui est transmise dès qu'elle est prête."""
     base = dict(language=language, camera_source=camera_source, latency_steps=steps)
 
     # 1. Reconnaissance vocale, seulement si audio et pas de question texte
@@ -72,10 +73,10 @@ def run_ask(img: np.ndarray, audio: bytes, audio_name: str, question: str | None
             return AskResponse(success=False, intent=None, spoken_response=spoken, display_text=display,
                                uncertainty="audio non compris", **base)
 
-    # 2. Modèle vision-langage (image réduite à 1024 px)
+    # 2. Modèle vision-langage (image déjà réduite à 1024 px)
     t = time.perf_counter()
     try:
-        answer = ask_vlm(resize_for_vlm(img, config.VLM_IMAGE_SIZE), transcript, language, on_sentence=on_sentence)
+        answer = ask_vlm(vlm_jpeg, transcript, language, on_sentence=on_sentence)
     except Exception as exc:
         log.error("VLM en échec : %s", exc)
         steps["vlm"] = _ms(t)
