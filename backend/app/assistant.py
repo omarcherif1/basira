@@ -3,6 +3,7 @@
 La qualité de l'image a déjà été vérifiée par le Frame Agent dans main.py.
 """
 import logging
+import re
 import time
 import typing
 from collections.abc import Callable
@@ -11,6 +12,7 @@ import numpy as np
 from pydantic import ValidationError
 
 from app import config
+from app.clients import QuotaBusy
 from app.frame import make_mosaic, resize_for_vlm
 from app.prompts import SCAN_NOTE
 from app.schemas import AskResponse, DetectedObject, Feedback, Guide, Hazard, Intent, Language, Money
@@ -26,12 +28,27 @@ _NOT_HEARD = {
     "fr": ("Je ne t'ai pas bien entendu, répète.",) * 2,
     "ar": ("لم أسمعك جيدا، أعد من فضلك.", None),
 }
-# Phrase de secours : service indisponible, délai dépassé, quota Groq (429) après la nouvelle tentative.
+# Phrase de secours : service indisponible, délai dépassé, réponse illisible.
 _FALLBACK = {
     "derja": ("صار مشكل توّا، عاود بعد شوية.", "Sar mochkel tawa, 3awed ba3d chwaya."),
     "fr": ("Un problème est survenu, réessaie dans un instant.",) * 2,
     "ar": ("حدث خطأ، أعد المحاولة بعد قليل.", None),
 }
+# Quota Groq atteint (429) ou modèle déjà occupé par une autre question : réponse immédiate.
+_BUSY = {
+    "derja": ("استنى شوية وعاود.", "Stanna chwaya w 3awed."),
+    "fr": ("Attends un peu et réessaie.",) * 2,
+    "ar": ("انتظر قليلا ثم أعد المحاولة.", None),
+}
+
+
+def _failure(exc: Exception, what: str, language: str) -> tuple[str, str | None, str]:
+    """(spoken, display, uncertainty) après l'échec d'un appel à Groq ; journalise sans aucun contenu."""
+    if isinstance(exc, QuotaBusy):
+        log.warning("%s : %s", what, exc)
+        return *_BUSY[language], "quota atteint ou modèle occupé"
+    log.error("%s en échec (%s) : %s", what, type(exc).__name__, exc)
+    return *_FALLBACK[language], f"{what} indisponible"
 
 # « عاود » sans réponse précédente dans la session.
 _NOTHING_TO_REPEAT = {
@@ -44,6 +61,38 @@ _TASK_INTENTS = {"money": "money", "read": "read_text", "describe": "place"}
 
 _INTENTS = typing.get_args(Intent)
 _LANGUAGES = typing.get_args(Language)
+
+
+_LATIN = re.compile(r"[A-Za-zÀ-ÿ]")
+# Suite de mots latins (« Salle de formation n° 3 ») : gardée ou retirée d'un bloc.
+_LATIN_WORD = re.compile(r"[«\"']?[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9'’\-.°]*(?:\s+[A-Za-zÀ-ÿ0-9'’\-.°]+)*[»\"']?")
+_ARABIC = re.compile(r"[\u0600-\u06FF]")
+
+
+# Mots après lesquels un mot latin EST le texte lu (« مكتوب عليها SORTIE ») : on le garde.
+_READ_MARKERS = ("عليها", "عليه", "مكتوب", "كلمة", "اسمها", "اسمه", ":", "«", '"')
+
+
+def arabic_letters_only(text: str, language: str) -> str:
+    """Filet de sécurité de la règle du prompt : en derja et en arabe, la voix arabe lit mal les lettres
+    latines. Un mot latin qui double sa traduction (« خروج SORTIE ») est retiré de la phrase lue ; celui
+    qui est le seul texte lu (« مكتوب عليها SORTIE ») est gardé. display_text n'est jamais modifié."""
+    if language == "fr" or not _LATIN.search(text):
+        return text
+
+    def drop(match: re.Match) -> str:
+        before = text[:match.start()].rstrip()
+        return match.group() if before.endswith(_READ_MARKERS) or not before else " "
+
+    cleaned = _LATIN_WORD.sub(drop, text)
+    if cleaned == text:
+        return text
+    cleaned = re.sub(r"\s+([،,.!?؟…:])", r"\1", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    if not _ARABIC.search(cleaned):
+        return text
+    log.warning("Mot latin en double retiré de la réponse parlée (règle du prompt non suivie)")
+    return cleaned
 
 
 def _ms(start: float) -> int:
@@ -72,11 +121,10 @@ def listen(audio: bytes, audio_name: str, question: str | None, language: str, c
             raise RuntimeError("STT_API_KEY absente de backend/.env")
         transcript = transcribe(audio, audio_name)
     except Exception as exc:
-        log.error("STT en échec (%s) : %s", type(exc).__name__, exc)
         steps["stt"] = _ms(t)
-        spoken, display = _FALLBACK[language]
+        spoken, display, why = _failure(exc, "STT", language)
         return AskResponse(success=False, intent=None, spoken_response=spoken, display_text=display,
-                           uncertainty="reconnaissance vocale indisponible", **base)
+                           uncertainty=why, **base)
     steps["stt"] = _ms(t)
     if not transcript:
         spoken, display = _NOT_HEARD[language]
@@ -115,13 +163,13 @@ def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None
     # 2. Modèle vision-langage (image déjà réduite à 1024 px)
     t = time.perf_counter()
     try:
-        answer = ask_vlm(vlm_jpeg, transcript, language, on_sentence=on_sentence, detections=detections,
-                         history=history, task=task)
+        speak = (lambda text, lang: on_sentence(arabic_letters_only(text, lang), lang)) if on_sentence else None
+        answer = ask_vlm(vlm_jpeg, transcript, language, on_sentence=speak, detections=detections,
+                         history=history, task=task, steps=steps)
     except Exception as exc:
-        log.error("VLM en échec (%s) : %s", type(exc).__name__, exc)
         steps["vlm"] = _ms(t)
-        spoken, display = _FALLBACK[language]
-        return AskResponse(success=False, intent=None, transcript=transcript,
+        spoken, display, why = _failure(exc, "VLM", language)
+        return AskResponse(success=False, intent=None, transcript=transcript, uncertainty=why,
                            spoken_response=spoken, display_text=display, **base)
     steps["vlm"] = _ms(t)
 
@@ -148,7 +196,7 @@ def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None
         hazard=hazard,
         feedback=feedback_for(main.clock_position, main.proximity) if main else Feedback(),
         uncertainty=answer.get("uncertainty") or None,
-        spoken_response=answer["spoken"],
+        spoken_response=arabic_letters_only(answer["spoken"], lang),
         display_text=answer.get("display") or None,
         guide=guide,
         money=money,
@@ -194,12 +242,12 @@ def run_scan(imgs: list[np.ndarray], question: str, target: str, name: str,
     t = time.perf_counter()
     note = SCAN_NOTE.format(target=target, seen=seen, total=len(imgs))
     try:
-        answer = ask_vlm(resize_for_vlm(mosaic, config.VLM_IMAGE_SIZE), question, language, scan_note=note)
+        answer = ask_vlm(resize_for_vlm(mosaic, config.VLM_IMAGE_SIZE), question, language, scan_note=note,
+                         steps=steps)
     except Exception as exc:
-        log.error("VLM en échec (tour, %s) : %s", type(exc).__name__, exc)
         steps["vlm"] = _ms(t)
-        spoken, display = _FALLBACK[language]
-        return AskResponse(success=False, intent=None, transcript=question,
+        spoken, display, why = _failure(exc, "VLM (tour)", language)
+        return AskResponse(success=False, intent=None, transcript=question, uncertainty=why,
                            spoken_response=spoken, display_text=display, **base)
     steps["vlm"] = _ms(t)
 

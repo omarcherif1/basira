@@ -42,6 +42,7 @@ TOKENS_PER_MIN = 6000  # quota Groq gratuit : 7 000 tokens/min, on garde une mar
 TUNISIAN = ["فما", "برشا", "قدامك", "قدامي", "شنوه", "توه", "موش", "متاع", "باش", "شويه", "ياسر", "بحذا", "هوني", "علي ساعه",
             "عالساعه", "قريب", "تنجم", "كان"]
 MOROCCAN = ["بزاف", "كاين", "كاينه", "ديال", "دابا", "واش", "غادي", "هاد", "شي حاجه", "bzaf", "kayn", "dyal", "daba"]
+KA_VERB = re.compile(r" (?:كا|كي)(?:ي|ت|ن)?[\u0621-\u064A]{2,} ")  # présent marocain : كيوجّه، كايشير
 CLOCK = re.compile(r"(?:ساعه|الساعه|sa3a)\s*(\d{1,2})|(\d{1,2})\s*(?:h\b|heures?)")
 
 
@@ -99,7 +100,8 @@ def score(spoken: str, case: dict) -> dict:
     found = [t for t in case["text"] if normalize(t) in norm]
     return {
         "tn": sum(f" {w} " in norm for w in TUNISIAN),  # repères tunisiens distincts
-        "ma": [w for w in MOROCCAN if f" {w} " in norm],
+        "ma": [w for w in MOROCCAN if f" {w} " in norm] + [m.strip() for m in KA_VERB.findall(norm)
+                                                             if not m.strip().startswith(("كيف", "كيما", "كي "))],
         "latin": bool(re.search(r"[A-Za-z]{3,}", spoken)),
         "sentences": len([s for s in re.split(r"[.!?؟…]+", spoken) if s.strip()]),
         "clocks": clocks,
@@ -125,7 +127,8 @@ def run_one(case: dict, variant: dict, counter: TokenCounter) -> dict:
     total = time.perf_counter() - start
     spoken = answer.get("spoken") or ""
     return {"first_ms": round((first[0] - start) * 1000) if first else None, "total_ms": round(total * 1000),
-            "tokens_in": counter.prompt, "tokens_out": counter.completion, "spoken": spoken, "error": error,
+            "tokens_in": counter.prompt, "tokens_out": counter.completion, "spoken": spoken,
+            "display": answer.get("display"), "error": error,
             **score(spoken, case)}
 
 
@@ -164,7 +167,8 @@ def main():
                 flags = f"tn={r['tn']} ma={r['ma'] or '-'} latin={'oui' if r['latin'] else 'non'} " \
                         f"phrases={r['sentences']} heures={r['clocks']} ok={r['clock_ok']} lu={r['read']}"
                 print(f"[{variant['name']:32}] {case['name']:20} 1re phrase {r['first_ms']} ms, total {r['total_ms']} ms,"
-                      f" {r['tokens_in']}+{r['tokens_out']} tokens {r['error'] or ''}\n    {flags}\n    « {r['spoken']} »")
+                      f" {r['tokens_in']}+{r['tokens_out']} tokens {r['error'] or ''}\n    {flags}\n    « {r['spoken']} »"
+                      f"\n    écran : « {r['display']} »")
                 # Rester sous le quota par minute (les tokens de la réponse comptent aussi).
                 time.sleep((r["tokens_in"] + r["tokens_out"]) / TOKENS_PER_MIN * 60 if not r["error"] else 30)
 

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from openai import OpenAI
 
 from app import config
-from app.clients import make_client, with_rate_limit_retry
+from app.clients import VLM_GATE, count_tokens, make_client, with_rate_limit_retry
 from app.prompts import build_user_prompt, system_prompt
 
 log = logging.getLogger("basira")
@@ -26,19 +26,26 @@ def _get_client() -> OpenAI:
 
 
 def _create_with_retry(**kwargs):
-    return with_rate_limit_retry(_get_client().chat.completions.create, **kwargs)
+    return with_rate_limit_retry(_get_client().chat.completions.create, "vlm", **kwargs)
 
 
 def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | None = None,
             on_sentence: Callable[[str, str], None] | None = None, detections: list[dict] | None = None,
-            history: list[dict] | None = None, task: str | None = None) -> dict:
+            history: list[dict] | None = None, task: str | None = None, steps: dict[str, int] | None = None) -> dict:
     """Envoie l'image + la question, renvoie la réponse JSON du modèle sous forme de dict.
 
     on_sentence(texte, langue) : si fourni, la réponse est demandée en streaming et chaque phrase
     de "spoken" est transmise dès qu'elle est complète, avant la fin du JSON.
     detections / history : positions mesurées par YOLOE et derniers échanges (voir build_user_prompt).
     task : prompt spécialisé choisi par le routeur (« money », « read », « describe »), sinon prompt général.
+    Une seule requête au modèle à la fois (clients.VLM_GATE) : file pleine ou quota atteint -> QuotaBusy.
+    steps : reçoit « vlm_queue », l'attente dans la file en ms.
     """
+    with VLM_GATE.slot(steps):
+        return _ask(jpeg, question, language, scan_note, on_sentence, detections, history, task)
+
+
+def _ask(jpeg, question, language, scan_note, on_sentence, detections, history, task) -> dict:
     image_url = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
     extra = None
     if config.VLM_REASONING_EFFORT:
@@ -97,6 +104,7 @@ def _log_usage(usage):
     else:
         prompt, completion = usage.prompt_tokens, usage.completion_tokens
     log.info("VLM tokens : %d entrée + %d sortie", prompt, completion)  # jamais le contenu
+    count_tokens(prompt + completion)
 
 
 # --- Streaming : extraire "spoken" d'un JSON encore incomplet, puis le découper en phrases ---

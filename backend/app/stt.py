@@ -52,6 +52,7 @@ def transcribe(audio: bytes, filename: str, prompt: str | None = VOCABULARY) -> 
     extra = {"prompt": prompt} if prompt else {}
     result = with_rate_limit_retry(
         _get_client().audio.transcriptions.create,
+        "stt",
         model=config.STT_MODEL,
         file=(filename or "question.m4a", audio),
         temperature=0,

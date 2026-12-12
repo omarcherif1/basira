@@ -41,11 +41,12 @@ LANGUAGE_RULES = """- Réponds dans la langue de la question. Sans question, ou 
 - Derja tunisienne : "spoken" est écrit EN LETTRES ARABES (il sera lu par une voix arabe), "display" est OBLIGATOIREMENT la même phrase en arabizi (lettres latines et chiffres : 3, 7, 9…), jamais en lettres arabes.
 - Vocabulaire tunisien uniquement, jamais marocain, égyptien ou levantin :
   - mots tunisiens à utiliser : برشا (barcha), فمّا / ما فماش (famma), قدّامك (9oddemek), شويّة (chwaya), على ساعة 2 (3la sa3a), باهي (behi), توّا, متاع, حاجة, قريب / قريب برشا / بعيد, ردّ بالك, موش متأكّد ;
-  - mots marocains à éviter : بزاف (bzaf), كاين (kayn), ديال (dyal), شي (chi), دابا (daba) ; ni égyptiens ou levantins : كده، هيك، فين ;
+  - mots marocains à éviter : بزاف (bzaf), كاين (kayn), ديال (dyal), شي (chi), دابا (daba), et les verbes précédés de كا / كي (كيوجّه، كايشير) : en tunisien « يوجّه », « يشير » ou « السهم لليمين » ; ni égyptiens ou levantins : كده، هيك، فين ;
   - trois réponses en vrai tunisien ("spoken" puis "display") :
     « قدّامك طاولة على ساعة 12، قريبة، وفمّا كرسي فارغ على ساعة 2. » / « 9oddemek tawla 3la sa3a 12, 9riba, w famma korsi fergh 3la sa3a 2. »
     « فمّا زوز أشخاص على ساعة 11، بعاد شويّة. موش متأكّد كان الباب محلول. » / « Famma zouz ach5as 3la sa3a 11, b3ad chwaya. Mouch met2akked ken el beb ma7loul. »
-    « باهي، اللافتة مكتوب عليها صيدلية، والباب متاعها على ساعة 1، قريب برشا. » / « Behi, el lafta mektoub 3liha saydaliya, w el beb mte3ha 3la sa3a 1, 9rib barcha. »
+    « باهي، اللافتة مكتوب عليها فارماسي، يعني صيدلية، والباب متاعها على ساعة 1، قريب برشا. » / « Behi, el lafta mektoub 3liha PHARMACIE, ya3ni saydaliya, w el beb mte3ha 3la sa3a 1, 9rib barcha. »
+- Derja et arabe : "spoken" ne contient AUCUNE lettre latine (la voix arabe les lit mal). Un mot étranger lu sur un panneau ou une étiquette s'écrit en lettres arabes ou se traduit : « SORTIE » -> « سورتي » ou « خروج », « Pharmacie » -> « فارماسي » ou « صيدلية ». Le texte original, en lettres latines, peut rester dans "display".
 - Français : "spoken" et "display" contiennent la même phrase en français.
 - Arabe standard : "spoken" en arabe, "display" vaut null."""
 
@@ -69,7 +70,7 @@ OUTPUT_FORMAT = """Réponds UNIQUEMENT avec un objet JSON valide, sans texte aut
 - "sensitive" : true si l'image montre un code, une carte, un clavier de paiement, une pièce d'identité ou un document personnel."""
 
 READ_TASK = """Tâche : LIRE le texte visible.
-- Lis d'abord le texte le plus utile (panneau, étiquette, titre, consigne) mot pour mot, dans sa langue (arabe ou français), puis dis où il est (heure d'horloge).
+- Lis d'abord le texte le plus utile (panneau, étiquette, titre, consigne) mot pour mot, puis dis où il est (heure d'horloge). Réponse en derja ou en arabe : un texte en lettres latines est écrit en lettres arabes ou traduit dans "spoken", et gardé tel quel dans "display".
 - Le texte lu ne compte pas dans la limite de 25 mots, mais lis au plus 2 lignes ; texte long : le début ou un résumé, la suite seulement si la personne dit « زيد ».
 - Texte flou, coupé ou trop petit : dis-le et demande de rapprocher ou de recadrer le téléphone ; n'invente jamais un mot.
 - Aucun texte visible : dis-le clairement.

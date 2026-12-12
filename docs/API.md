@@ -215,6 +215,8 @@ Installation du détecteur : voir `backend/requirements.txt` (torch avec CUDA si
 
 ### POST /api/context/tick (P1, squelette)
 
+Boucle automatique : ne doit **jamais** appeler le modèle vision (quota), seulement le détecteur local.
+
 Boucle de contexte : le mobile enverra une image toutes les 1 à 2 s. Champs : `image` (obligatoire), `language`, `camera_source`.
 
 ```bash
@@ -271,10 +273,17 @@ Pour un 422, le détail est dans `detail`. Sur toute erreur, le mobile doit dire
 | Clé invalide (401) | immédiat (< 1 s) |
 | Serveur injoignable | 3 s au plus (connexion) |
 | Pas de réponse du VLM / de Whisper | `VLM_TIMEOUT` = 10 s / `STT_TIMEOUT` = 6 s (en streaming : 10 s sans nouveau morceau) |
-| Quota Groq (429) | une seule nouvelle tentative après `retry-after` (2 s au plus), puis la phrase de secours |
+| Quota Groq (429) | nouvelle tentative seulement si `retry-after` < 2 s (une seule) ; sinon, tout de suite : « استنى شوية وعاود. » |
+| Modèle déjà occupé par une autre question | la question attend son tour (4 s au plus, une seule en attente) ; sinon, tout de suite : « استنى شوية وعاود. » |
 | Sortie du modèle coupée (`VLM_MAX_TOKENS` = 400) | si « spoken » est complet il est gardé, sinon la phrase de secours ; jamais de JSON brut lu à voix haute |
 
-Vérifier ces cas (sans quota) : `cd backend && .venv/Scripts/python -X utf8 ../tests/test_errors.py`.
+Vérifier ces cas (sans quota) : `backend/.venv/Scripts/python -X utf8 tests/test_errors.py`.
+
+**Quota Groq gratuit** (le principal risque pour la démo) : 8 000 tokens/min et **200 000 tokens/jour** (fenêtre glissante) pour le VLM ; une question coûte 3 000 à 4 000 tokens, soit environ 50 questions par jour.
+- Jamais plus d'une requête au modèle vision à la fois (`clients.VLM_GATE`), `latency_steps.vlm_queue` = attente dans la file.
+- Les boucles automatiques (`/api/context/tick`, `/api/guide/tick`) n'appellent **jamais** le modèle : seulement YOLOE en local. Le modèle n'est appelé que sur une question de l'utilisateur.
+- Chaque ligne `perf` du journal donne les compteurs des 60 dernières secondes : `groq_vlm_1min`, `groq_stt_1min`, `groq_429_1min`, `groq_tokens_1min` (tokens du VLM, à garder sous 8 000).
+- Vérifier (sans quota) : `backend/.venv/Scripts/python -X utf8 tests/test_quota.py`.
 
 ## Exemple React Native (Expo)
 

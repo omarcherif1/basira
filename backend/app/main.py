@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from starlette.datastructures import UploadFile as ReceivedFile  # classe réellement reçue
 
-from app import config, history, prefetch, router
+from app import clients, config, history, prefetch, router
 from app.assistant import listen, repeat_last, run_ask, run_scan
 from app.frame import decode_image, frame_hint
 from app.mock import mock_ask
@@ -73,9 +73,12 @@ def _ms(start: float) -> int:
 def log_perf(route: str, steps: dict[str, int], total_ms: int, **info):
     """Une ligne de mesure par requête, structurée (JSON), sans aucun contenu (ni image, ni texte).
 
-    Les clés de `steps` sont en ms : decode, frame, stt, vlm, yolo, yolo_vocab, detect.
+    Les clés de `steps` sont en ms : decode, frame, stt, vlm, vlm_queue, yolo, yolo_vocab, detect.
+    groq_*_1min : appels Groq (vlm, stt), refus 429 et tokens du VLM sur les 60 dernières secondes,
+    pour vérifier qu'on reste sous le quota gratuit (7 000 tokens/min).
     """
-    record = {"route": route, "ts": round(time.time(), 3), "total_ms": total_ms, **steps, **info}
+    record = {"route": route, "ts": round(time.time(), 3), "total_ms": total_ms, **steps, **info,
+              **clients.last_minute()}
     log.info("perf %s", json.dumps(record, ensure_ascii=False))
 
 
@@ -331,7 +334,12 @@ def context_tick(
     language: Language = Form("derja"),
     camera_source: CameraSource = Form("phone"),
 ):
-    """Context Agent (P1) — squelette : renvoie toujours event='none' pour l'instant."""
+    """Context Agent (P1) — squelette : renvoie toujours event='none' pour l'instant.
+
+    Boucle automatique : elle ne doit JAMAIS appeler le modèle vision (quota Groq), seulement le
+    détecteur local (YOLOE). Le modèle n'est appelé que sur une question de l'utilisateur.
+    Vérifié par tests/test_quota.py.
+    """
     start = time.perf_counter()
     read_image(image)
     return ContextTickResponse(language=language, camera_source=camera_source, latency_ms=_ms(start))
