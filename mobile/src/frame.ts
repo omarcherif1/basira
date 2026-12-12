@@ -17,9 +17,9 @@ export function setPhoneCamera(camera: CameraView | null) {
   phoneCamera = camera;
 }
 
-export async function getFrame(): Promise<Frame> {
+// quality : 0.5 pour une question (lecture de texte possible), plus bas pour la boucle de guidage.
+export async function getFrame(quality = 0.5): Promise<Frame> {
   if (!phoneCamera) throw new Error('camera-not-ready');
-  // quality 0.5 : fichier plus léger à envoyer ; le backend redimensionne de toute façon à 1024 px.
-  const photo = await phoneCamera.takePictureAsync({ quality: 0.5, shutterSound: false });
+  const photo = await phoneCamera.takePictureAsync({ quality, shutterSound: false });
   return { uri: photo.uri, source: 'phone' };
 }

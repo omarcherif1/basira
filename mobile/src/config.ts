@@ -14,3 +14,7 @@ export const REQUEST_TIMEOUT_MS = 20000;
 
 // Photo floue ou sombre : nombre de nouvelles photos avant d'abandonner.
 export const MAX_FRAME_RETRIES = 2;
+
+// Guidage temps réel : durée maximale, et délai avant de répéter la même consigne.
+export const GUIDE_MAX_MS = 120000;
+export const GUIDE_REPEAT_MS = 5000;

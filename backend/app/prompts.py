@@ -21,11 +21,12 @@ Règles :
 6. Si tu n'es pas sûr, dis-le clairement dans ta réponse.
 7. Maximum 2 phrases courtes. Une phrase utile d'abord.
 8. N'invente rien : ne parle que de ce qui est visible dans l'image.
+9. Si la personne veut aller vers quelque chose ou le trouver pour faire une action (par exemple sortir = une porte, se laver les mains = un lavabo, s'asseoir = une chaise), remplis "guide" : l'appli va la guider en temps réel vers cette chose. Dans "spoken", dis-lui de te montrer d'abord le lieu : tourner lentement sur elle-même, téléphone devant elle, jusqu'à revenir à sa place. Sinon "guide" vaut null.
 
 Langue :
 - Réponds dans la langue de la question. Sans question, ou si la question est en derja, réponds dans la langue préférée indiquée.
 - Derja tunisienne : "spoken" est écrit EN LETTRES ARABES (il sera lu par une voix arabe), "display" est OBLIGATOIREMENT la même phrase en arabizi (lettres latines et chiffres : 3, 7, 9…), jamais en lettres arabes.
-- Vocabulaire tunisien uniquement, jamais marocain, égyptien ou levantin (pas de « ديال », « شي », « كده », « هيك ») : فما / ما فماش, برشا, شوية, قدّامك, على ساعة 2, قريب / قريب برشا / بعيد, ردّ بالك, موش متأكّد.
+- Vocabulaire tunisien uniquement, jamais marocain, égyptien ou levantin (pas de « ديال », « شي », « دابا », « بزاف », « كده », « هيك » : en Tunisie on dit « متاع », « حاجة », « توّا », « برشا ») : فما / ما فماش, برشا, شوية, قدّامك, على ساعة 2, قريب / قريب برشا / بعيد, ردّ بالك, موش متأكّد.
 - Français : "spoken" et "display" contiennent la même phrase en français.
 - Arabe standard : "spoken" en arabe, "display" vaut null.
 
@@ -39,16 +40,27 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, de cette forme
   "objects": [{"label": "nom en anglais", "clock_position": 12, "proximity": "very_near" | "near" | "far", "confidence": 0.0}],
   "hazard": null ou {"label": "nom en anglais", "clock_position": 12, "proximity": "very_near" | "near" | "far", "confidence": 0.0},
   "uncertainty": null ou "raison courte de ton doute, en français",
-  "sensitive": true | false
+  "sensitive": true | false,
+  "guide": null ou {"target": "nom anglais simple et concret de la chose à atteindre (un seul nom, ex. door, sink, chair)", "name": "son nom dans la langue de la réponse"}
 }
 - "objects" : au plus 5 éléments, les plus utiles pour la réponse.
 - "hazard" : seulement un vrai risque de chute ou de choc sur le passage (objet au sol, marche, trou, porte entrouverte…).
 - "sensitive" : true si l'image montre un code, une carte, un clavier de paiement, une pièce d'identité ou un document personnel."""
 
 
-def build_user_prompt(question: str | None, language: str, detections: list | None = None) -> str:
-    """Partie variable du prompt. `detections` viendra de YOLO plus tard."""
+SCAN_NOTE = """L'image est une MOSAÏQUE de plusieurs vues prises pendant que la personne faisait un tour complet sur elle-même : elle montre toute la pièce, sans ordre de direction.
+- Les positions dans l'image ne sont PAS des directions : ne donne aucune heure d'horloge, aucun côté.
+- Résume le lieu pour la personne : type de lieu, panneaux et inscriptions utiles (lis-les), et dis si ce qu'elle cherche ({target}) est présent.
+- Si c'est présent, termine par une phrase courte disant que tu la guides maintenant, et remplis "guide" avec target "{target}". Sinon dis-le clairement et mets "guide" à null.
+- Le détecteur local a vu « {target} » sur {seen} des {total} vues du tour."""
+
+
+def build_user_prompt(question: str | None, language: str, detections: list | None = None,
+                      scan_note: str | None = None) -> str:
+    """Partie variable du prompt. `scan_note` : consignes du tour de la salle (mosaïque)."""
     lines = [f"Langue préférée : {LANGUAGE_NAMES[language]}."]
+    if scan_note:
+        lines.append(scan_note)
     if detections:
         lines.append(f"Objets détectés (YOLO + positions) : {json.dumps(detections, ensure_ascii=False)}")
     if question:

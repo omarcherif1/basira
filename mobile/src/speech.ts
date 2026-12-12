@@ -19,11 +19,16 @@ export async function say(text: string, language: Language = PREFERRED_LANGUAGE)
   });
 }
 
+export function isSpeaking(): Promise<boolean> {
+  return Speech.isSpeakingAsync();
+}
+
 export function stopSpeaking(): Promise<void> {
   return Speech.stop();
 }
 
-type Message = 'ready' | 'looking' | 'network' | 'server' | 'permissions' | 'camera' | 'label' | 'hint';
+type Message =
+  | 'ready' | 'looking' | 'network' | 'server' | 'permissions' | 'camera' | 'label' | 'hint' | 'guideStop';
 
 const MESSAGES: Record<Language, Record<Message, string>> = {
   derja: {
@@ -35,6 +40,7 @@ const MESSAGES: Record<Language, Record<Message, string>> = {
     camera: 'الكاميرا ما خدمتش، عاود.',
     label: 'بصيرة',
     hint: 'اضغط مطوّل باش تحكي، وسيّب باش نشوف.',
+    guideStop: 'وقّفت الإرشاد.',
   },
   ar: {
     ready: 'بصيرة جاهزة. اضغط مطوّلًا على الشاشة للتحدّث.',
@@ -45,6 +51,7 @@ const MESSAGES: Record<Language, Record<Message, string>> = {
     camera: 'تعذّر تشغيل الكاميرا، أعد المحاولة.',
     label: 'بصيرة',
     hint: 'اضغط مطوّلًا للتحدّث، ثم اترك لألتقط الصورة.',
+    guideStop: 'أوقفت الإرشاد.',
   },
   fr: {
     ready: "Basira est prête. Appui long sur l'écran pour parler.",
@@ -55,6 +62,7 @@ const MESSAGES: Record<Language, Record<Message, string>> = {
     camera: "La caméra n'a pas marché, réessaie.",
     label: 'Basira',
     hint: 'Appui long pour parler, relâche pour que je regarde.',
+    guideStop: "J'arrête le guidage.",
   },
 };
 

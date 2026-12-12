@@ -1,4 +1,4 @@
-# API Basira — v0.2
+# API Basira — v0.3
 
 Contrat entre le mobile et le backend. Les schémas de référence sont dans [backend/app/schemas.py](../backend/app/schemas.py) : toute modification doit être reportée ici.
 
@@ -26,6 +26,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir 
 |---|---|---|
 | GET | `/api/health` | ✅ |
 | POST | `/api/assistant/ask` | ✅ maquette + réel (VLM, Whisper, Frame Agent) |
+| POST | `/api/guide/tick` | ✅ guidage temps réel (détecteur local YOLOE, sans quota) |
 | POST | `/api/context/tick` | 🟡 squelette (P1), renvoie toujours `event: "none"` |
 
 ### GET /api/health
@@ -99,6 +100,7 @@ curl http://localhost:8000/api/assistant/ask \
 | `success` | bool | `false` si le modèle ou la reconnaissance vocale a échoué : `spoken_response` contient alors une phrase d'excuse à lire (« réessaie »). |
 | `latency_ms` | entier | Temps total de traitement côté serveur. |
 | `latency_steps` | objet | Temps par étape en ms : `decode`, `frame`, `stt` (si audio), `vlm` (mode réel). |
+| `guide` | objet ou null | Non null quand la personne veut aller vers quelque chose (« je veux sortir », « me laver les mains »…) : `target` (nom anglais pour le détecteur, ex. `door`) et `name` (nom à prononcer, ex. « الباب »). Lire `spoken_response` jusqu'au bout, puis lancer la boucle `/api/guide/tick`. |
 
 #### Tester tous les cas en mode maquette
 
@@ -118,6 +120,36 @@ La colonne de droite montre le `display_text` (arabizi) ; `spoken_response` cont
 | contient `#flou` | — | `frame_ok: false`, consigne « Ma t7arrekch, n3awed nsawwer. » |
 
 Avec `language=fr` ou `language=ar`, les mêmes scénarios répondent en français ou en arabe. Avec un fichier audio et sans question, la maquette fait comme si l'utilisateur avait dit « وصفلي شنوة فما ».
+
+### POST /api/guide/tick
+
+Une image de la boucle de guidage (environ une par seconde). Analysée par le **détecteur local** du serveur (YOLOE-26, carte graphique) : pas d'appel au VLM, donc pas de quota, ~30 ms par image.
+
+| Champ | Type | Obligatoire | Valeurs |
+|---|---|---|---|
+| `image` | fichier | oui | JPEG ou PNG |
+| `target` | texte | oui | `guide.target` reçu de `/api/assistant/ask` (nom anglais simple) |
+| `name` | texte | oui | `guide.name` reçu de `/api/assistant/ask` |
+| `language` | texte | non | langue de la réponse de `/api/assistant/ask` |
+| `camera_source` | texte | non | `phone` (défaut), `glasses` |
+
+Réponse : `event`, `spoken` (phrase courte), `interrupt`, `target` et `obstacle` (objets détectés ou null), `feedback`, `latency_ms`.
+
+| `event` | Sens | Exemple (derja) |
+|---|---|---|
+| `searching` | cible pas vue | « دور بشوية بشوية. » |
+| `turn` | cible vue sur le côté | « الباب على ساعة 11، دور شوية على يسارك. » |
+| `ahead` | cible devant | « الباب قدّامك، امشي. » |
+| `arrived` | cible très proche devant : **arrêter le guidage** | « وصلت، الباب قدّامك قريب برشا. » |
+| `obstacle` | obstacle très proche devant, `interrupt: true` : **couper la parole** et vibrer | « ردّ بالك، كرسي قدّامك. » |
+
+Le mobile ne répète pas la même phrase (rappel toutes les 5 s), s'arrête sur `arrived`, sur un appui court, ou après 2 min.
+
+```bash
+curl -X POST http://localhost:8000/api/guide/tick -F "image=@salle.jpg" -F "target=door" --form-string "name=الباب" -F "language=derja"
+```
+
+Installation du détecteur : voir `backend/requirements.txt` (torch avec CUDA si carte NVIDIA). Sans lui, cet endpoint répond 503 et le reste fonctionne.
 
 ### POST /api/context/tick (P1, squelette)
 

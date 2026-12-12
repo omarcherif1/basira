@@ -59,3 +59,7 @@ tests/photos/*
 Thumbs.db
 .vscode/
 .idea/
+
+# --- Poids téléchargés automatiquement par Ultralytics (détecteur du guidage) ---
+backend/models/
+mobileclip*.ts

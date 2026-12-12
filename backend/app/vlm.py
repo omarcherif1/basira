@@ -46,7 +46,7 @@ def _create_with_retry(**kwargs):
         return _get_client().chat.completions.create(**kwargs)
 
 
-def ask_vlm(jpeg: bytes, question: str | None, language: str) -> dict:
+def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | None = None) -> dict:
     """Envoie l'image + la question, renvoie la réponse JSON du modèle sous forme de dict."""
     image_url = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
     extra = {"reasoning_effort": config.VLM_REASONING_EFFORT} if config.VLM_REASONING_EFFORT else None
@@ -56,7 +56,7 @@ def ask_vlm(jpeg: bytes, question: str | None, language: str) -> dict:
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": [
                 {"type": "image_url", "image_url": {"url": image_url}},
-                {"type": "text", "text": build_user_prompt(question, language)},
+                {"type": "text", "text": build_user_prompt(question, language, scan_note=scan_note)},
             ]},
         ],
         temperature=0.2,

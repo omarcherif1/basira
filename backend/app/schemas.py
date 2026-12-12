@@ -66,11 +66,33 @@ class BasiraResponse(BaseModel):
     latency_steps: dict[str, int] = Field({}, description="Temps par étape en ms : decode, frame, stt, vlm")
 
 
+class Guide(BaseModel):
+    """Cible d'un guidage en temps réel, choisie par le VLM selon la demande."""
+    target: str = Field(description="Nom anglais simple de la chose à atteindre, pour le détecteur, ex. 'door'")
+    name: str = Field(description="Son nom dans la langue de la réponse, ex. 'الباب'")
+
+
 class AskResponse(BasiraResponse):
     """Réponse de POST /api/assistant/ask."""
     intent: Intent | None = Field(description="null si l'image a été refusée avant analyse (frame_ok = false)")
     transcript: str | None = Field(None, description="Texte reconnu dans l'audio, ou question texte reçue")
     spoken_response: str
+    guide: Guide | None = Field(None, description="Non null : l'appli lance le guidage temps réel (/api/guide/tick)")
+
+
+GuideEvent = Literal["searching", "turn", "ahead", "arrived", "obstacle"]
+
+
+class GuideTickResponse(BaseModel):
+    """Réponse de POST /api/guide/tick : une image analysée par le détecteur local (YOLO)."""
+    event: GuideEvent = Field(description="searching = cible pas vue ; turn = vue sur le côté ; ahead = devant ; "
+                                          "arrived = très proche ; obstacle = obstacle très proche devant")
+    spoken: str = Field(description="Phrase courte à dire (l'appli évite de répéter la même phrase)")
+    interrupt: bool = Field(False, description="true = couper la phrase en cours (obstacle)")
+    target: DetectedObject | None = None
+    obstacle: DetectedObject | None = None
+    feedback: Feedback = Feedback()
+    latency_ms: int = 0
 
 
 class ContextTickResponse(BasiraResponse):

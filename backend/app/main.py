@@ -3,19 +3,23 @@
     .venv/Scripts/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 """
 import logging
+import re
+import threading
 import time
 
+import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.datastructures import UploadFile as ReceivedFile  # classe réellement reçue
 
 from app import config
-from app.assistant import run_ask
+from app.assistant import run_ask, run_scan
 from app.frame import check_frame, decode_image, frame_hint
 from app.mock import mock_ask
-from app.schemas import AskResponse, CameraSource, ContextTickResponse, Language
+from app.guide import OBSTACLES, guide_step
+from app.schemas import AskResponse, CameraSource, ContextTickResponse, GuideTickResponse, Language
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -30,6 +34,27 @@ if config.MOCK_MODE:
     log.warning("MODE MAQUETTE : aucune VLM_API_KEY dans backend/.env, réponses factices.")
 else:
     log.info("Mode réel : VLM=%s, STT=%s", config.VLM_MODEL, config.STT_MODEL if config.STT_API_KEY else "non configurée")
+
+
+
+def _warm_up_detector():
+    """Charge le détecteur au démarrage (sinon la 1re image du guidage attendrait ~5 s)."""
+    try:
+        from app import detector
+        detector.detect(np.zeros((64, 64, 3), dtype=np.uint8), ["door"])
+    except Exception as exc:  # ultralytics absent : seul le guidage est indisponible
+        log.warning("Détecteur indisponible, guidage désactivé : %s", exc)
+
+
+threading.Thread(target=_warm_up_detector, daemon=True).start()
+
+
+def _prepare_detector(labels: list[str]):
+    try:
+        from app import detector
+        detector.detect(np.zeros((64, 64, 3), dtype=np.uint8), labels)
+    except Exception as exc:
+        log.warning("Préparation du détecteur impossible : %s", exc)
 
 # Les endpoints sont synchrones (def) : FastAPI les exécute dans un thread,
 # donc les appels réseau bloquants (VLM, STT) ne gèlent pas le serveur.
@@ -91,11 +116,54 @@ def assistant_ask(
     else:
         response = run_ask(img, audio_bytes, audio.filename if audio else "", question, language, camera_source, steps)
 
+    if response.guide:
+        # Prépare le vocabulaire du détecteur pendant que la personne fait le tour de la salle.
+        labels = [response.guide.target] + [label for label in OBSTACLES if label != response.guide.target]
+        threading.Thread(target=_prepare_detector, args=(labels,), daemon=True).start()
     response.latency_steps = steps
     response.latency_ms = _ms(start)
     log.info("ask intent=%s lang=%s source=%s frame=%s(blur=%.0f lum=%.0f) steps=%s total=%dms%s",
              response.intent, response.language, camera_source, check.problem or "ok", check.blur_score,
              check.brightness, steps, response.latency_ms, " (maquette)" if config.MOCK_MODE else "")
+    return response
+
+
+MAX_SCAN_IMAGES = 10
+
+
+@app.post("/api/guide/scan", response_model=AskResponse)
+def guide_scan(
+    images: list[UploadFile] = File(..., description="Vues du tour de la salle (une tous les 45°, 10 max)"),
+    question: str = Form(..., description="La demande de départ (transcript de /api/assistant/ask)"),
+    target: str = Form(..., description="guide.target reçu de /api/assistant/ask"),
+    name: str = Form(..., description="guide.name reçu de /api/assistant/ask"),
+    language: Language = Form("derja"),
+    camera_source: CameraSource = Form("phone"),
+):
+    """Tour de la salle : comprendre le lieu avant de guider. Un seul appel VLM (mosaïque)."""
+    start = time.perf_counter()
+    steps: dict[str, int] = {}
+    target = target.strip().lower()
+    if not re.fullmatch(r"[a-z][a-z \-]{0,39}", target):
+        raise HTTPException(422, "Cible invalide : un nom anglais simple, ex. 'door'.")
+    if not 1 <= len(images) <= MAX_SCAN_IMAGES:
+        raise HTTPException(422, f"Entre 1 et {MAX_SCAN_IMAGES} images.")
+    t = time.perf_counter()
+    imgs = [decode_image(read_image(image)) for image in images]
+    if any(img is None for img in imgs):
+        raise HTTPException(422, "Image illisible.")
+    steps["decode"] = _ms(t)
+
+    if config.MOCK_MODE:
+        response = AskResponse(intent="place", language=language, camera_source=camera_source, transcript=question,
+                               spoken_response="انت في قاعة. لقيت الباب، توّا نرشدك.",
+                               display_text="Enti f 9a3a. L9it el beb, tawa nrachdek.",
+                               guide={"target": target, "name": name})
+    else:
+        response = run_scan(imgs, question, target, name.strip()[:40], language, camera_source, steps)
+    response.latency_steps = steps
+    response.latency_ms = _ms(start)
+    log.info("scan views=%d guide=%s steps=%s total=%dms", len(imgs), bool(response.guide), steps, response.latency_ms)
     return response
 
 
@@ -109,3 +177,32 @@ def context_tick(
     start = time.perf_counter()
     read_image(image)
     return ContextTickResponse(language=language, camera_source=camera_source, latency_ms=_ms(start))
+
+
+@app.post("/api/guide/tick", response_model=GuideTickResponse)
+def guide_tick(
+    image: UploadFile = File(..., description="Image de la boucle de guidage (environ 1 par seconde)"),
+    target: str = Form(..., description="Cible en anglais, reçue dans `guide.target` de /api/assistant/ask"),
+    name: str = Form(..., description="Nom de la cible à prononcer, reçu dans `guide.name`"),
+    language: Language = Form("derja"),
+    camera_source: CameraSource = Form("phone"),
+):
+    """Guidage en temps réel : détecteur local uniquement (pas de VLM, pas de quota)."""
+    start = time.perf_counter()
+    target = target.strip().lower()
+    if not re.fullmatch(r"[a-z][a-z \-]{0,39}", target):
+        raise HTTPException(422, "Cible invalide : un nom anglais simple, ex. 'door'.")
+    img = decode_image(read_image(image))
+    if img is None:
+        raise HTTPException(422, "Image illisible.")
+
+    try:
+        from app import detector
+        labels = [target] + [label for label in OBSTACLES if label != target]
+        detections = detector.detect(img, labels)
+    except ImportError:
+        raise HTTPException(503, "Détecteur non installé sur le serveur (voir requirements.txt).")
+    response = guide_step(detections, target, name.strip()[:40], language)
+    response.latency_ms = _ms(start)
+    log.info("guide target=%s event=%s source=%s total=%dms", target, response.event, camera_source, response.latency_ms)
+    return response

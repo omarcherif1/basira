@@ -44,7 +44,8 @@ Le prompt de base de référence se trouve dans la section 6 de `docs/workflow.m
 
 - **IA :** Qwen3-VL via une API compatible OpenAI (description, lecture de texte, questions) ; YOLO26n (détection générale + fine-tuning billets TND) ; Whisper via une API compatible OpenAI (reconnaissance vocale).
 - **Stockage :** SQLite, images jamais conservées par défaut.
-- Structure de `backend/app/` (à plat, un fichier par brique) : `main.py` (routes FastAPI), `schemas.py` (contrat d'API, reporté dans `docs/API.md`), `config.py` (.env), `frame.py` (Frame Agent OpenCV), `prompts.py`, `vlm.py` (client VLM), `stt.py` (Whisper), `assistant.py` (pipeline réel), `spatial.py`, `mock.py` (maquette).
+- Structure de `backend/app/` (à plat, un fichier par brique) : `main.py` (routes FastAPI), `schemas.py` (contrat d'API, reporté dans `docs/API.md`), `config.py` (.env), `frame.py` (Frame Agent OpenCV), `prompts.py`, `vlm.py` (client VLM), `stt.py` (Whisper), `assistant.py` (pipeline réel), `spatial.py`, `mock.py` (maquette), `detector.py` (YOLOE-26 local, vocabulaire ouvert) et `guide.py` (guidage temps réel `/api/guide/tick` : détecteur seul, sans VLM ni quota).
+- **Modèles gratuits uniquement** : VLM = Groq `qwen/qwen3.8-27b` (quota ≈ 2 questions photo/min), STT = Groq Whisper, détecteur = YOLOE sur la carte graphique du PC. Le VLM choisit la cible du guidage (`guide.target`) une seule fois ; la boucle n'utilise que le détecteur.
 - Lancer : `cd backend && .venv/Scripts/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app` (sans `--reload-dir app`, le rechargement surveille `.venv` et se bloque).
 - Tester le modèle sur des photos : `backend/.venv/Scripts/python tests/test_vlm.py` (photos dans `tests/photos/`).
 - Images redimensionnées à 1024 px (côté le plus long) avant l'envoi au VLM.

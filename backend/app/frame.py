@@ -87,6 +87,16 @@ def frame_hint(problem: str, language: str) -> tuple[str, str | None]:
     return _HINTS[problem][language]
 
 
+def make_mosaic(images: list[np.ndarray], tile_width: int = 512) -> np.ndarray:
+    """Assemble jusqu'à 4 vues en une grille 2×2 : une seule image envoyée au VLM (quota gratuit)."""
+    h, w = images[0].shape[:2]
+    tile_h = round(tile_width * h / w)
+    tiles = [cv2.resize(img, (tile_width, tile_h), interpolation=cv2.INTER_AREA) for img in images[:4]]
+    while len(tiles) < 4:
+        tiles.append(np.zeros_like(tiles[0]))
+    return np.vstack([np.hstack(tiles[0:2]), np.hstack(tiles[2:4])])
+
+
 def resize_for_vlm(img: np.ndarray, max_side: int = 1024) -> bytes:
     """Réduit l'image (côté le plus long = 1024 px) et la réencode en JPEG pour le VLM."""
     h, w = img.shape[:2]

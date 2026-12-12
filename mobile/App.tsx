@@ -1,6 +1,8 @@
 // Écran unique de Basira : toute la surface est un bouton.
 // Appui long = on écoute ; relâcher = photo, envoi au backend, réponse lue à voix haute.
-// Appui court = couper la voix.
+// Appui court = couper la voix (ou arrêter le guidage).
+// Si la demande nécessite d'aller vers quelque chose (« je veux sortir »), on enchaîne sur le
+// guidage temps réel : une image par seconde, la voix seulement quand c'est utile.
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -14,15 +16,16 @@ import {
 } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 
-import { ApiError, askAssistant, backendReachable } from './src/api';
-import { MAX_FRAME_RETRIES } from './src/config';
+import { ApiError, askAssistant, backendReachable, guideScan, guideTick, type Guide } from './src/api';
+import { GUIDE_MAX_MS, GUIDE_REPEAT_MS, Language, MAX_FRAME_RETRIES } from './src/config';
 import { getFrame, setPhoneCamera } from './src/frame';
-import { message, say, stopSpeaking } from './src/speech';
+import { runScan } from './src/scan';
+import { isSpeaking, message, say, stopSpeaking } from './src/speech';
 
 // Mono et 64 kb/s : largement suffisant pour la voix, fichier deux fois plus léger.
 const RECORDING: RecordingOptions = { ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64000 };
 
-type Phase = 'idle' | 'listening' | 'thinking';
+type Phase = 'idle' | 'listening' | 'thinking' | 'scanning' | 'guiding';
 
 export default function App() {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -32,6 +35,9 @@ export default function App() {
   // Les gestes arrivent plus vite que les re-rendus : la phase réelle vit dans une ref.
   const phaseRef = useRef<Phase>('idle');
   const recordingStart = useRef<Promise<boolean> | null>(null);
+  const guiding = useRef(false); // passe à false pour arrêter la boucle de guidage
+  const scanning = useRef(false); // passe à false pour finir le tour de la salle (tap)
+  const scanStartedAt = useRef(0);
 
   function setPhase(next: Phase) {
     phaseRef.current = next;
@@ -52,7 +58,9 @@ export default function App() {
   }, []);
 
   async function startListening(): Promise<boolean> {
-    if (phaseRef.current !== 'idle') return false;
+    // Une nouvelle question interrompt le guidage en cours.
+    if (phaseRef.current === 'guiding') guiding.current = false;
+    else if (phaseRef.current !== 'idle') return false;
     setPhase('listening');
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
@@ -75,6 +83,9 @@ export default function App() {
     if (!started || !(await started)) return;
 
     setPhase('thinking');
+    let guide: Guide | null = null;
+    let guideLanguage: Language = 'derja';
+    let guideQuestion = '';
     try {
       const [, firstFrame] = await Promise.all([recorder.stop(), getFrame()]);
       const audioUri = recorder.uri;
@@ -93,7 +104,15 @@ export default function App() {
           continue;
         }
         setLastAnswer(answer.display_text ?? answer.spoken_response);
-        say(answer.spoken_response, answer.language);
+        if (answer.guide) {
+          // On laisse finir la phrase (« je te guide, tourne lentement ») avant de commencer.
+          await say(answer.spoken_response, answer.language);
+          guide = answer.guide;
+          guideLanguage = answer.language;
+          guideQuestion = answer.transcript ?? '';
+        } else {
+          say(answer.spoken_response, answer.language);
+        }
         break;
       }
     } catch (e) {
@@ -106,9 +125,90 @@ export default function App() {
     } finally {
       setPhase('idle');
     }
+    if (guide) exploreThenGuide(guide, guideQuestion, guideLanguage);
   }
 
-  const statusText = { idle: '', listening: '🎙', thinking: '…' }[phase];
+  // D'abord le tour de la salle (Basira se tait et filme), puis le résumé du lieu, puis le guidage.
+  async function exploreThenGuide(guide: Guide, question: string, language: Language) {
+    scanning.current = true;
+    scanStartedAt.current = Date.now();
+    setPhase('scanning');
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); // « vas-y, tourne »
+    try {
+      const frames = await runScan(() => !scanning.current);
+      scanning.current = false;
+      if (frames.length === 0) throw new Error('no-frames');
+      setPhase('thinking');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); // « c'est fini »
+      say(message('looking'));
+      const summary = await guideScan(frames, guide, question, language);
+      setLastAnswer(summary.display_text ?? summary.spoken_response);
+      await say(summary.spoken_response, summary.language);
+      setPhase('idle');
+      if (summary.guide) runGuidance(summary.guide, summary.language);
+    } catch (e) {
+      scanning.current = false;
+      setPhase('idle');
+      say(message(e instanceof ApiError ? e.kind : 'camera'));
+    }
+  }
+
+  async function runGuidance(guide: Guide, language: Language) {
+    guiding.current = true;
+    setPhase('guiding');
+    const started = Date.now();
+    let lastSpoken = '';
+    let lastSpokenAt = 0;
+    let failures = 0;
+    while (guiding.current) {
+      if (Date.now() - started > GUIDE_MAX_MS) {
+        say(message('guideStop'));
+        break;
+      }
+      try {
+        const tick = await guideTick(await getFrame(0.3), guide, language);
+        if (!guiding.current) break;
+        failures = 0;
+        if (tick.event === 'arrived') {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          await say(tick.spoken, language);
+          break;
+        }
+        if (tick.interrupt) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        const now = Date.now();
+        const changed = tick.spoken !== lastSpoken && now - lastSpokenAt > 1500;
+        const repeat = now - lastSpokenAt > GUIDE_REPEAT_MS && !(await isSpeaking());
+        // Obstacle : on coupe tout de suite. Sinon on parle si l'info change, ou pour rappeler.
+        if (tick.interrupt || changed || repeat) {
+          say(tick.spoken, language);
+          lastSpoken = tick.spoken;
+          lastSpokenAt = now;
+        }
+      } catch (e) {
+        if (++failures >= 3) {
+          say(message(e instanceof ApiError ? e.kind : 'camera'));
+          break;
+        }
+      }
+    }
+    guiding.current = false;
+    if (phaseRef.current === 'guiding') setPhase('idle');
+  }
+
+  function onTap() {
+    // Pendant le tour : un tap = « j'ai fini de tourner » (ignoré les 3 premières secondes,
+    // le pouce peut toucher l'écran par erreur en commençant à tourner).
+    if (phaseRef.current === 'scanning') {
+      if (Date.now() - scanStartedAt.current > 3000) scanning.current = false;
+    } else if (phaseRef.current === 'guiding') {
+      guiding.current = false;
+      say(message('guideStop'));
+    } else {
+      stopSpeaking();
+    }
+  }
+
+  const statusText = { idle: '', listening: '🎙', thinking: '…', scanning: '🔄', guiding: '🧭' }[phase];
 
   return (
     <View style={styles.screen}>
@@ -126,7 +226,7 @@ export default function App() {
           recordingStart.current = startListening();
         }}
         onPressOut={finishListening}
-        onPress={() => stopSpeaking()}
+        onPress={onTap}
       >
         <Text style={styles.status}>{statusText}</Text>
         {lastAnswer !== '' && <Text style={styles.answer}>{lastAnswer}</Text>}

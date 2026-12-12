@@ -11,6 +11,18 @@ export type AskResult = {
   spoken_response: string;
   display_text: string | null;
   latency_ms: number;
+  transcript: string | null;
+  // Non null : la demande nécessite d'aller vers quelque chose -> guidage temps réel.
+  guide: Guide | null;
+};
+
+export type Guide = { target: string; name: string };
+
+export type GuideTickResult = {
+  event: 'searching' | 'turn' | 'ahead' | 'arrived' | 'obstacle';
+  spoken: string;
+  interrupt: boolean;
+  latency_ms: number;
 };
 
 // 'network' : backend injoignable ou trop lent. 'server' : le backend a répondu une erreur.
@@ -52,6 +64,31 @@ export async function askAssistant(frame: Frame, audioUri: string | null): Promi
   form.append('camera_source', frame.source);
   // Pas d'en-tête Content-Type : fetch le calcule lui-même (avec la frontière multipart).
   const res = await request('/api/assistant/ask', { method: 'POST', body: form }, REQUEST_TIMEOUT_MS);
+  return res.json();
+}
+
+// Une image de la boucle de guidage : analysée par le détecteur local du serveur (pas de quota).
+export async function guideTick(frame: Frame, guide: Guide, language: Language): Promise<GuideTickResult> {
+  const form = new FormData();
+  form.append('image', localFile(frame.uri));
+  form.append('target', guide.target);
+  form.append('name', guide.name);
+  form.append('language', language);
+  form.append('camera_source', frame.source);
+  const res = await request('/api/guide/tick', { method: 'POST', body: form }, 5000);
+  return res.json();
+}
+
+// Tour de la salle : toutes les vues d'un coup, le serveur résume le lieu avant de guider.
+export async function guideScan(frames: Frame[], guide: Guide, question: string, language: Language): Promise<AskResult> {
+  const form = new FormData();
+  for (const frame of frames) form.append('images', localFile(frame.uri));
+  form.append('question', question);
+  form.append('target', guide.target);
+  form.append('name', guide.name);
+  form.append('language', language);
+  form.append('camera_source', frames[0]?.source ?? 'phone');
+  const res = await request('/api/guide/scan', { method: 'POST', body: form }, REQUEST_TIMEOUT_MS);
   return res.json();
 }
 
