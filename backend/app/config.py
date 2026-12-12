@@ -12,7 +12,7 @@ VLM_MODEL = os.getenv("VLM_MODEL", "qwen3-vl")
 # Délai max d'une réponse du VLM (en streaming : entre deux morceaux), en secondes.
 VLM_TIMEOUT = float(os.getenv("VLM_TIMEOUT", "10"))
 # Toute la sortie JSON (spoken ~80 tokens + display + objets…) ; au-delà, la réponse est coupée.
-VLM_MAX_TOKENS = int(os.getenv("VLM_MAX_TOKENS", "300"))
+VLM_MAX_TOKENS = int(os.getenv("VLM_MAX_TOKENS", "400"))
 # Modèles « hybrides » (réflexion activable) : "none" coupe la réflexion, plus rapide. Vide = non envoyé.
 VLM_REASONING_EFFORT = os.getenv("VLM_REASONING_EFFORT", "")
 # Côté le plus long de l'image envoyée au modèle : plus petit = moins de tokens (quota gratuit).

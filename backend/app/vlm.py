@@ -40,7 +40,11 @@ def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | N
     task : prompt spécialisé choisi par le routeur (« money », « read », « describe »), sinon prompt général.
     """
     image_url = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
-    extra = {"reasoning_effort": config.VLM_REASONING_EFFORT} if config.VLM_REASONING_EFFORT else None
+    extra = None
+    if config.VLM_REASONING_EFFORT:
+        extra = {"reasoning_effort": config.VLM_REASONING_EFFORT}
+        if config.VLM_REASONING_EFFORT != "none":
+            extra["reasoning_format"] = "hidden"  # le raisonnement n'arrive pas dans le JSON de la réponse
     kwargs = dict(
         model=config.VLM_MODEL,
         messages=[

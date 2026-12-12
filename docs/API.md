@@ -251,6 +251,10 @@ backend/.venv/Scripts/python tests/test_vlm.py --language fr --url http://192.16
 
 Pour une question propre à une photo : `salle.txt` à côté de `salle.jpg`. Le script affiche pour chaque photo la réponse lue et affichée, les objets, le doute et la latence par étape.
 
+**Comparer les modèles** (sans serveur, environ 35 s par appel pour rester sous le quota) : `backend/.venv/Scripts/python -X utf8 tests/compare_models.py --runs 2`. Le script trouve les modèles de la clé qui acceptent une image, les essaie à 1024, 768 et 1280 px et avec raisonnement, puis donne un tableau : temps jusqu'à la 1re phrase, mots marocains, arabizi, heures d'horloge justes, texte lu. Fiche facultative `salle.json` à côté de `salle.jpg` (question, prompt du routeur, heures et texte attendus : voir l'en-tête du script).
+
+Choix du 12/12 : **`qwen/qwen3.8-27b`, 1024 px, sans raisonnement**. C'est le seul modèle vision de la clé Groq gratuite ; 768 ou 1280 px ne changent ni les tokens facturés ni la qualité mesurée, et le raisonnement n'apporte rien de mesurable.
+
 ## Erreurs
 
 | Code | Cas |
@@ -268,7 +272,7 @@ Pour un 422, le détail est dans `detail`. Sur toute erreur, le mobile doit dire
 | Serveur injoignable | 3 s au plus (connexion) |
 | Pas de réponse du VLM / de Whisper | `VLM_TIMEOUT` = 10 s / `STT_TIMEOUT` = 6 s (en streaming : 10 s sans nouveau morceau) |
 | Quota Groq (429) | une seule nouvelle tentative après `retry-after` (2 s au plus), puis la phrase de secours |
-| Sortie du modèle coupée (`VLM_MAX_TOKENS` = 300) | si « spoken » est complet il est gardé, sinon la phrase de secours ; jamais de JSON brut lu à voix haute |
+| Sortie du modèle coupée (`VLM_MAX_TOKENS` = 400) | si « spoken » est complet il est gardé, sinon la phrase de secours ; jamais de JSON brut lu à voix haute |
 
 Vérifier ces cas (sans quota) : `cd backend && .venv/Scripts/python -X utf8 ../tests/test_errors.py`.
 
