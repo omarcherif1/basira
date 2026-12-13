@@ -1,5 +1,6 @@
 // Appels au backend (contrat complet dans docs/API.md).
-import { BACKEND_URL, Language, PREFERRED_LANGUAGE, REQUEST_TIMEOUT_MS } from './config';
+import { BACKEND_URL, Language, REQUEST_TIMEOUT_MS } from './config';
+import { preferredLanguage } from './prefs';
 import { File } from 'expo-file-system';
 import type { Frame } from './frame';
 
@@ -60,7 +61,7 @@ export async function askAssistant(frame: Frame, audioUri: string | null): Promi
   const form = new FormData();
   form.append('image', localFile(frame.uri));
   if (audioUri) form.append('audio', localFile(audioUri));
-  form.append('language', PREFERRED_LANGUAGE);
+  form.append('language', preferredLanguage());
   form.append('camera_source', frame.source);
   // Pas d'en-tête Content-Type : fetch le calcule lui-même (avec la frontière multipart).
   const res = await request('/api/assistant/ask', { method: 'POST', body: form }, REQUEST_TIMEOUT_MS);
@@ -104,7 +105,7 @@ export async function askAssistantStream(
     form.append('camera_source', photo.source);
   }
   if (audioUri) form.append('audio', localFile(audioUri));
-  form.append('language', PREFERRED_LANGUAGE);
+  form.append('language', preferredLanguage());
   form.append('session_id', SESSION_ID);
   if (signal.aborted) throw new ApiError('network');
 
@@ -171,6 +172,14 @@ export async function guideScan(frames: Frame[], guide: Guide, question: string,
   form.append('camera_source', frames[0]?.source ?? 'phone');
   const res = await request('/api/guide/scan', { method: 'POST', body: form }, REQUEST_TIMEOUT_MS);
   return res.json();
+}
+
+// Création du compte : le prénom dit à voix haute -> texte ("" si rien de compris).
+export async function transcribe(audioUri: string): Promise<string> {
+  const form = new FormData();
+  form.append('audio', localFile(audioUri));
+  const res = await request('/api/transcribe', { method: 'POST', body: form }, REQUEST_TIMEOUT_MS);
+  return ((await res.json()).text ?? '') as string;
 }
 
 // Vérifie au démarrage que le backend est joignable.

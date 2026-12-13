@@ -1,4 +1,7 @@
-// Écran unique de Basira : toute la surface est un bouton.
+// Au lancement : création du compte (une seule fois), puis connexion (empreinte) à chaque ouverture,
+// puis l'écran de l'assistant. La connexion ne bloque jamais l'assistant (« Plus tard »).
+//
+// Écran de l'assistant : toute la surface est un bouton.
 // Appui long = on écoute ; relâcher = photo, envoi au backend, réponse lue à voix haute.
 // Appui court = couper la voix (ou arrêter le guidage).
 // Si la demande nécessite d'aller vers quelque chose (« je veux sortir »), on enchaîne sur le
@@ -7,13 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import {
-  RecordingPresets,
-  requestRecordingPermissionsAsync,
-  setAudioModeAsync,
-  useAudioRecorder,
-  type RecordingOptions,
-} from 'expo-audio';
+import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 
 import {
@@ -22,24 +19,75 @@ import {
 import {
   GUIDE_MAX_MS, GUIDE_REPEAT_MS, Language, MAX_FRAME_RETRIES, MIN_SPEECH_MS, SILENCE_DB,
 } from './src/config';
+import { type Account, loadAccount } from './src/account';
 import { getFrame, setPhoneCamera, type Frame } from './src/frame';
+import Login from './src/Login';
+import Onboarding from './src/Onboarding';
+import { setPrefs } from './src/prefs';
+import { RECORDING } from './src/recording';
 import { fileKb, perfLog } from './src/perf';
 import { runScan } from './src/scan';
 import { isSpeaking, message, say, sayNext, stopSpeaking } from './src/speech';
 import { startWaiting, stopWaiting } from './src/waiting';
-
-// Mono et 64 kb/s : largement suffisant pour la voix, fichier deux fois plus léger.
-// Metering : niveau sonore pendant l'enregistrement, pour ne jamais envoyer un silence à Whisper.
-const RECORDING: RecordingOptions = {
-  ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64000, isMeteringEnabled: true,
-};
 
 type Phase = 'idle' | 'listening' | 'thinking' | 'scanning' | 'guiding';
 
 // Photo prise à l'appui. state : pending = capture ou envoi en cours, sent = sur le serveur, failed = à reprendre.
 type EarlyPhoto = { requestId: string; frame: Frame | null; state: 'pending' | 'sent' | 'failed'; uploadMs: number };
 
+type Stage = 'loading' | 'onboarding' | 'login' | 'assistant';
+
 export default function App() {
+  const [stage, setStage] = useState<Stage>('loading');
+  const [account, setAccount] = useState<Account | null>(null);
+
+  useEffect(() => {
+    loadAccount().then((saved) => {
+      setAccount(saved);
+      // Pas de compte : création. Compte sans protection (téléphone sans code) : directement l'assistant.
+      if (!saved) setStage('onboarding');
+      else if (saved.protection === 'none') {
+        setPrefs(saved);
+        setStage('assistant');
+      } else setStage('login');
+    });
+  }, []);
+
+  if (stage === 'loading') return <View style={styles.screen} />;
+  if (stage === 'onboarding') {
+    return (
+      <>
+        <Onboarding
+          onDone={(created) => {
+            setAccount(created);
+            setStage('assistant');
+          }}
+          onHaveAccount={() => setStage('login')}
+        />
+        <StatusBar style="light" />
+      </>
+    );
+  }
+  if (stage === 'login') {
+    return (
+      <>
+        <Login
+          account={account}
+          onSuccess={() => {
+            if (account) setPrefs(account); // préférences déverrouillées
+            setStage('assistant');
+          }}
+          // Sans connexion : l'assistant marche quand même, avec les réglages par défaut.
+          onSkip={() => setStage('assistant')}
+        />
+        <StatusBar style="light" />
+      </>
+    );
+  }
+  return <Assistant />;
+}
+
+function Assistant() {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const recorder = useAudioRecorder(RECORDING);
   const [phase, setPhaseState] = useState<Phase>('idle');

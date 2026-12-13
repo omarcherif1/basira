@@ -30,6 +30,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir 
 | POST | `/api/assistant/frame` | ✅ photo envoyée dès l'appui, reliée ensuite à l'audio par `request_id` |
 | POST | `/api/guide/tick` | ✅ guidage temps réel (détecteur local YOLOE, sans quota) |
 | POST | `/api/context/tick` | 🟡 squelette (P1), renvoie toujours `event: "none"` |
+| POST | `/api/transcribe` | ✅ transcription seule (prénom à la création du compte) |
 
 ### GET /api/health
 
@@ -239,6 +240,16 @@ La réponse reprend les champs de `/ask`, sans `intent` ni `transcript`, plus :
 - `interrupt` : `true` = couper la phrase en cours.
 
 Pour l'instant, la réponse est toujours `{"event": "none", "spoken_response": null, ...}`.
+
+### POST /api/transcribe
+
+Transcription seule, sans photo ni modèle vision : sert à l'écran « Prénom » de la création du compte. Champ : `audio` (obligatoire, 5 Mo maximum).
+
+```bash
+curl http://localhost:8000/api/transcribe -F "audio=@voix.m4a"
+```
+
+Réponse : `{"text": "..."}` (texte vide si rien n'est entendu). En mode maquette : `{"text": "Amine"}`. Erreur de Whisper : 503. Le texte n'est jamais journalisé (seulement `heard: true/false`).
 
 ## Frame Agent (cadrage)
 

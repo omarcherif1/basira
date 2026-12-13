@@ -35,7 +35,8 @@
           "microphonePermission": "Basira utilise le micro pour entendre vos questions."
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      "expo-secure-store"
     ]
   }
 }

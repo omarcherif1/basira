@@ -1,6 +1,7 @@
 // Synthèse vocale + messages de l'appli.
 import * as Speech from 'expo-speech';
-import { Language, PREFERRED_LANGUAGE } from './config';
+import type { Language } from './config';
+import { preferredLanguage, voiceRate } from './prefs';
 import { stopWaiting } from './waiting';
 
 // La derja est écrite en lettres arabes : elle est lue par la voix arabe d'Android.
@@ -10,7 +11,7 @@ const VOICE_LANGUAGE: Record<Language, string> = { derja: 'ar', ar: 'ar', fr: 'f
 // (ou interrompue), pour pouvoir enchaîner.
 // onStart : appelé quand le son commence vraiment (mesure du « temps jusqu'au premier son »).
 // Le son d'attente continue jusqu'à ce que la voix démarre, puis s'arrête.
-export async function say(text: string, language: Language = PREFERRED_LANGUAGE, onStart?: () => void): Promise<void> {
+export async function say(text: string, language: Language = preferredLanguage(), onStart?: () => void): Promise<void> {
   await Speech.stop();
   return sayNext(text, language, onStart);
 }
@@ -18,7 +19,8 @@ export async function say(text: string, language: Language = PREFERRED_LANGUAGE,
 // Ajoute une phrase à la suite de ce qui est en train d'être dit, sans le couper
 // (réponse en streaming : la 2e phrase arrive pendant que la 1re est lue).
 // La promesse se résout quand CETTE phrase est finie (ou que la voix a été coupée).
-export function sayNext(text: string, language: Language, onStart?: () => void): Promise<void> {
+// rate : vitesse de la voix (celle du compte par défaut).
+export function sayNext(text: string, language: Language, onStart?: () => void, rate = voiceRate()): Promise<void> {
   return new Promise((resolve) => {
     const end = () => {
       stopWaiting();
@@ -26,6 +28,7 @@ export function sayNext(text: string, language: Language, onStart?: () => void):
     };
     Speech.speak(text, {
       language: VOICE_LANGUAGE[language],
+      rate,
       onStart: () => {
         stopWaiting();
         onStart?.();
@@ -85,5 +88,5 @@ const MESSAGES: Record<Language, Record<Message, string>> = {
 };
 
 export function message(key: Message): string {
-  return MESSAGES[PREFERRED_LANGUAGE][key];
+  return MESSAGES[preferredLanguage()][key];
 }

@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from starlette.datastructures import UploadFile as ReceivedFile  # classe réellement reçue
 
-from app import clients, config, history, money, prefetch, router
+from app import clients, config, history, money, prefetch, router, stt
 from app.assistant import listen, repeat_last, run_ask, run_scan
 from app.frame import decode_image, frame_hint
 from app.mock import mock_ask
@@ -110,6 +110,33 @@ def read_image(image: UploadFile) -> bytes:
 @app.get("/api/health")
 def health():
     return {"status": "ok", "version": VERSION, "mock_mode": config.MOCK_MODE}
+
+
+MAX_AUDIO_BYTES = 5 * 1024 * 1024
+
+
+@app.post("/api/transcribe")
+def transcribe_only(audio: UploadFile = File(..., description="Enregistrement court (m4a, wav…), ex. le prénom")):
+    """Audio -> texte, sans photo ni modèle vision (création du compte : dire son prénom).
+
+    Réponse : {"text": "..."} ; "" si l'audio est vide, trop court ou non compris (l'appli fait répéter),
+    et 503 si la reconnaissance vocale est indisponible. Rien n'est stocké ni journalisé (ni audio, ni texte).
+    """
+    start = time.perf_counter()
+    data = audio.file.read()
+    if len(data) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "Audio trop lourd (5 Mo max).")
+    if config.MOCK_MODE:
+        text = "Amine"
+    else:
+        try:
+            # Sans la liste de mots tunisiens : un prénom n'en fait pas partie (et elle fait halluciner « a9ra »).
+            text = stt.transcribe(data, audio.filename or "prenom.m4a", prompt=None)
+        except Exception as exc:
+            log.warning("Transcription seule en échec (%s)", type(exc).__name__)
+            raise HTTPException(503, "Reconnaissance vocale indisponible.")
+    log_perf("transcribe", {}, _ms(start), audio_kb=len(data) // 1024, heard=bool(text))
+    return {"text": text}
 
 
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
