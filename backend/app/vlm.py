@@ -8,14 +8,15 @@ import logging
 import re
 from collections.abc import Callable
 
-from openai import OpenAI
+from openai import APIConnectionError, InternalServerError, OpenAI, RateLimitError
 
 from app import config
-from app.clients import VLM_GATE, count_tokens, make_client, with_rate_limit_retry
+from app.clients import VLM_GATE, QuotaBusy, count_backup, count_tokens, make_client, with_rate_limit_retry
 from app.prompts import build_user_prompt, system_prompt
 
 log = logging.getLogger("basira")
 _client: OpenAI | None = None
+_backup: OpenAI | None = None
 
 
 def _get_client() -> OpenAI:
@@ -25,8 +26,28 @@ def _get_client() -> OpenAI:
     return _client
 
 
+def _get_backup() -> OpenAI | None:
+    global _backup
+    if _backup is None and config.GEMINI_API_KEY:
+        _backup = make_client(config.BACKUP_VLM_BASE_URL, config.GEMINI_API_KEY, config.VLM_TIMEOUT)
+    return _backup
+
+
 def _create_with_retry(**kwargs):
-    return with_rate_limit_retry(_get_client().chat.completions.create, "vlm", **kwargs)
+    """Groq d'abord ; s'il est saturé (429) ou injoignable, même question au modèle de secours (Gemini)."""
+    try:
+        return with_rate_limit_retry(_get_client().chat.completions.create, "vlm", **kwargs)
+    except (QuotaBusy, APIConnectionError, InternalServerError) as exc:
+        backup = _get_backup()
+        if backup is None:
+            raise
+        log.warning("VLM principal indisponible (%s) : secours %s", type(exc).__name__, config.BACKUP_VLM_MODEL)
+    extra = {"reasoning_effort": config.BACKUP_REASONING_EFFORT} if config.BACKUP_REASONING_EFFORT else None
+    count_backup()
+    try:
+        return backup.chat.completions.create(**{**kwargs, "model": config.BACKUP_VLM_MODEL, "extra_body": extra})
+    except RateLimitError as exc:
+        raise QuotaBusy("quota du secours atteint aussi") from exc
 
 
 def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | None = None,

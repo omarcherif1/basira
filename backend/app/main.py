@@ -37,7 +37,9 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 if config.MOCK_MODE:
     log.warning("MODE MAQUETTE : aucune VLM_API_KEY dans backend/.env, réponses factices.")
 else:
-    log.info("Mode réel : VLM=%s, STT=%s", config.VLM_MODEL, config.STT_MODEL if config.STT_API_KEY else "non configurée")
+    log.info("Mode réel : VLM=%s, STT=%s, secours VLM=%s", config.VLM_MODEL,
+             config.STT_MODEL if config.STT_API_KEY else "non configurée",
+             config.BACKUP_VLM_MODEL if config.GEMINI_API_KEY else "aucun")
 
 
 

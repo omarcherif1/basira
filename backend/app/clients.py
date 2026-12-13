@@ -90,6 +90,11 @@ def _count(kind: str, tokens: int = 0):
         _recent.append((time.monotonic(), kind, tokens))
 
 
+def count_backup():
+    """Un appel au modèle de secours (Gemini), quand Groq est saturé."""
+    _count("backup")
+
+
 def count_tokens(tokens: int):
     """Tokens (entrée + sortie) d'une réponse du VLM : c'est la limite qui bloque en premier (7 000/min)."""
     _count("tokens", tokens)
@@ -105,6 +110,7 @@ def last_minute() -> dict[str, int]:
     return {"groq_vlm_1min": sum(k == "vlm" for _, k, _ in items),
             "groq_stt_1min": sum(k == "stt" for _, k, _ in items),
             "groq_429_1min": sum(k == "429" for _, k, _ in items),
+            "backup_vlm_1min": sum(k == "backup" for _, k, _ in items),
             "groq_tokens_1min": sum(n for _, k, n in items if k == "tokens")}
 
 

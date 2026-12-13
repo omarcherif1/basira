@@ -90,9 +90,11 @@ class FakeGroq(BaseHTTPRequestHandler):
 
 
 def setup(**overrides):
-    for key, value in {**REAL, **overrides}.items():
+    # Pas de secours Gemini par défaut (même si backend/.env en a une) : aucun appel réel pendant les tests.
+    for key, value in {**REAL, "GEMINI_API_KEY": "", **overrides}.items():
         setattr(config, key, value)
     vlm._client = None  # recréés avec la nouvelle configuration
+    vlm._backup = None
     stt._client = None
 
 
@@ -135,6 +137,13 @@ def main():
         ("429 puis réponse", {"VLM_BASE_URL": f"{fake}/429-puis-ok/v1"}, {}, True, 2, ("429-puis-ok", 2)),
         ("JSON coupé après spoken", {"VLM_BASE_URL": f"{fake}/coupe-apres-spoken/v1"}, {}, True, 1, None),
         ("JSON coupé avant la fin de spoken", {"VLM_BASE_URL": f"{fake}/coupe-avant-spoken/v1"}, {}, False, 1, None),
+        # Secours Gemini (faux serveur aussi) quand Groq est saturé ou injoignable.
+        ("429 -> secours répond", {"VLM_BASE_URL": f"{fake}/429-30/v1", "GEMINI_API_KEY": "test",
+                                   "BACKUP_VLM_BASE_URL": f"{fake}/secours/v1"}, {}, True, 1, ("secours", 1)),
+        ("429 -> secours en 429 aussi", {"VLM_BASE_URL": f"{fake}/429-30/v1", "GEMINI_API_KEY": "test",
+                                         "BACKUP_VLM_BASE_URL": f"{fake}/429-31/v1"}, {}, False, 1, ("429-31", 1), BUSY),
+        ("réseau coupé -> secours répond", {"VLM_BASE_URL": "http://127.0.0.1:9/v1", "GEMINI_API_KEY": "test",
+                                            "BACKUP_VLM_BASE_URL": f"{fake}/secours/v1"}, {}, True, 3.5, ("secours", 2)),
     ]
     failures = 0
     with TestClient(app) as client:

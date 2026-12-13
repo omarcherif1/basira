@@ -295,7 +295,8 @@ Pour un 422, le détail est dans `detail`. Sur toute erreur, le mobile doit dire
 | Clé invalide (401) | immédiat (< 1 s) |
 | Serveur injoignable | 3 s au plus (connexion) |
 | Pas de réponse du VLM / de Whisper | `VLM_TIMEOUT` = 10 s / `STT_TIMEOUT` = 6 s (en streaming : 10 s sans nouveau morceau) |
-| Quota Groq (429) | nouvelle tentative seulement si `retry-after` < 2 s (une seule) ; sinon, tout de suite : « استنى شوية وعاود. » |
+| Quota Groq (429) | nouvelle tentative seulement si `retry-after` < 2 s (une seule) ; sinon **secours Gemini** (`gemini-3.5-flash-lite`, si `GEMINI_API_KEY` est remplie) ; sinon, tout de suite : « استنى شوية وعاود. » |
+| Groq injoignable ou erreur 5xx | même secours Gemini, s'il est configuré |
 | Modèle déjà occupé par une autre question | la question attend son tour (4 s au plus, une seule en attente) ; sinon, tout de suite : « استنى شوية وعاود. » |
 | Sortie du modèle coupée (`VLM_MAX_TOKENS` = 400) | si « spoken » est complet il est gardé, sinon la phrase de secours ; jamais de JSON brut lu à voix haute |
 
