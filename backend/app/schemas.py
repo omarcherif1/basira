@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 Language = Literal["derja", "ar", "fr"]
 CameraSource = Literal["phone", "glasses"]
+VoiceSpeed = Literal["slow", "normal", "fast"]
 Proximity = Literal["very_near", "near", "far"]
 # Heures d'horloge : 12 = devant, de 9 (gauche) à 3 (droite).
 ClockPosition = Literal[9, 10, 11, 12, 1, 2, 3]
@@ -89,6 +90,8 @@ class AskResponse(BasiraResponse):
     spoken_response: str
     money: Money | None = Field(None, description="Billets reconnus, si intent = money")
     guide: Guide | None = Field(None, description="Non null : l'appli lance le guidage temps réel (/api/guide/tick)")
+    place_type: str | None = Field(None, description="Type de lieu vu par le modèle, dans la langue de la réponse")
+    sensitive: bool = Field(False, description="true : l'image montre une information sensible (rien n'est mémorisé)")
 
 
 GuideEvent = Literal["searching", "turn", "ahead", "arrived", "obstacle"]

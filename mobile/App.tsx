@@ -14,17 +14,18 @@ import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder }
 import * as Haptics from 'expo-haptics';
 
 import {
-  ApiError, askAssistantStream, backendReachable, guideScan, guideTick, newRequestId, sendFrame, type Guide,
+  ApiError, askAssistantStream, backendReachable, getProfile, guideScan, guideTick, newRequestId, sendFrame,
+  type Guide,
 } from './src/api';
 import {
   GUIDE_MAX_MS, GUIDE_REPEAT_MS, Language, MAX_FRAME_RETRIES, MIN_SPEECH_MS, SILENCE_DB,
 } from './src/config';
-import { type Account, loadAccount } from './src/account';
+import { type Account, connectAccount, loadAccount } from './src/account';
 import AssistantHud from './src/AssistantHud';
 import { getFrame, setPhoneCamera, type Frame } from './src/frame';
 import Login from './src/Login';
 import Onboarding from './src/Onboarding';
-import { setPrefs } from './src/prefs';
+import { preferredLanguage, setPrefs } from './src/prefs';
 import { RECORDING } from './src/recording';
 import { fileKb, perfLog } from './src/perf';
 import { runScan } from './src/scan';
@@ -42,18 +43,26 @@ export default function App() {
   const [stage, setStage] = useState<Stage>('loading');
   const [account, setAccount] = useState<Account | null>(null);
   const [unlocked, setUnlocked] = useState(false); // prénom affiché seulement après connexion
+  // Connexion au compte du serveur (jeton, base SQLite) : l'accueil attend qu'elle soit finie.
+  const [connection, setConnection] = useState<Promise<void>>(Promise.resolve());
+
+  // Connexion réussie (ou compte sans protection) : préférences, jeton, puis l'assistant.
+  function unlock(acc: Account) {
+    setPrefs(acc);
+    setUnlocked(true);
+    setConnection(connectAccount(acc).then(setAccount));
+    setStage('assistant');
+  }
 
   useEffect(() => {
     loadAccount().then((saved) => {
       setAccount(saved);
       // Pas de compte : création. Compte sans protection (téléphone sans code) : directement l'assistant.
       if (!saved) setStage('onboarding');
-      else if (saved.protection === 'none') {
-        setPrefs(saved);
-        setUnlocked(true);
-        setStage('assistant');
-      } else setStage('login');
+      else if (saved.protection === 'none') unlock(saved);
+      else setStage('login');
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (stage === 'loading') return <View style={styles.screen} />;
@@ -63,8 +72,7 @@ export default function App() {
         <Onboarding
           onDone={(created) => {
             setAccount(created);
-            setUnlocked(true);
-            setStage('assistant');
+            unlock(created);
           }}
           onHaveAccount={() => setStage('login')}
         />
@@ -78,9 +86,11 @@ export default function App() {
         <Login
           account={account}
           onSuccess={() => {
-            if (account) setPrefs(account); // préférences déverrouillées
-            setUnlocked(true);
-            setStage('assistant');
+            if (account) unlock(account); // préférences et jeton déverrouillés
+            else {
+              setUnlocked(true);
+              setStage('assistant');
+            }
           }}
           // Sans connexion : l'assistant marche quand même, avec les réglages par défaut.
           onSkip={() => setStage('assistant')}
@@ -89,10 +99,10 @@ export default function App() {
       </>
     );
   }
-  return <Assistant name={unlocked ? account?.name : undefined} />;
+  return <Assistant name={unlocked ? account?.name : undefined} connection={connection} />;
 }
 
-function Assistant({ name }: { name?: string }) {
+function Assistant({ name, connection }: { name?: string; connection: Promise<void> }) {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const recorder = useAudioRecorder(RECORDING);
   const [phase, setPhaseState] = useState<Phase>('idle');
@@ -122,7 +132,17 @@ function Assistant({ name }: { name?: string }) {
         say(message('permissions'));
         return;
       }
-      say(message((await backendReachable()) ? 'ready' : 'network'));
+      if (!(await backendReachable())) {
+        say(message('network'));
+        return;
+      }
+      // Compte connecté : « عسلامة أمين، أنا بصيرة. آخر مرة كنت في قاعة درس، البارح. », puis la consigne.
+      await connection;
+      const welcome = await getProfile().then((p) => p.welcome).catch(() => null);
+      if (welcome) {
+        say(welcome);
+        sayNext(message('howTo'), preferredLanguage());
+      } else say(message('ready'));
     })();
   }, []);
 

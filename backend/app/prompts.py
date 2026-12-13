@@ -62,7 +62,7 @@ OUTPUT_FORMAT = """Réponds UNIQUEMENT avec un objet JSON valide, sans texte aut
 {
   "language": "derja" | "ar" | "fr",
   "intent": "describe" | "read_text" | "money" | "find_object" | "place" | "hazard" | "question",
-  "place_type": "type de lieu en quelques mots, en français",
+  "place_type": "type de lieu en 1 à 3 mots, dans la langue de la réponse (lettres arabes pour la derja)",
   "spoken": "réponse à lire à voix haute",
   "display": "réponse pour l'écran, ou null",
   "hazard": null ou {"label": "nom en anglais", "clock_position": 12, "proximity": "very_near" | "near" | "far", "confidence": 0.0},

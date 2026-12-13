@@ -49,11 +49,12 @@ export function stopSpeaking(): Promise<void> {
 }
 
 type Message =
-  | 'ready' | 'notHeard' | 'network' | 'server' | 'permissions' | 'camera' | 'label' | 'hint' | 'guideStop';
+  | 'ready' | 'howTo' | 'notHeard' | 'network' | 'server' | 'permissions' | 'camera' | 'label' | 'hint' | 'guideStop';
 
 const MESSAGES: Record<Language, Record<Message, string>> = {
   derja: {
-    ready: 'بصيرة واجدة. اضغط مطوّل على الشاشة باش تحكي.',
+    ready: 'عسلامة، أنا بصيرة. اضغط مطوّل على الشاشة باش تحكي.',
+    howTo: 'اضغط مطوّل على الشاشة باش تحكي.', // après l'accueil avec le dernier lieu
     notHeard: 'ما سمعتكش. اضغط مطوّل واحكي، وسيّب كي تكمّل.',
     network: 'ما نجّمتش نوصل للسيرفور. ثبّت في الويفي وعاود.',
     server: 'صار مشكل، عاود بعد شوية.',
@@ -64,7 +65,8 @@ const MESSAGES: Record<Language, Record<Message, string>> = {
     guideStop: 'وقّفت الإرشاد.',
   },
   ar: {
-    ready: 'بصيرة جاهزة. اضغط مطوّلًا على الشاشة للتحدّث.',
+    ready: 'مرحبا، أنا بصيرة. اضغط مطوّلًا على الشاشة للتحدّث.',
+    howTo: 'اضغط مطوّلًا على الشاشة للتحدّث.',
     notHeard: 'لم أسمعك. اضغط مطوّلًا وتكلّم، ثم اترك عندما تنتهي.',
     network: 'تعذّر الاتصال بالخادم. تحقّق من الويفي وأعد المحاولة.',
     server: 'حدث خطأ، أعد المحاولة بعد قليل.',
@@ -75,7 +77,8 @@ const MESSAGES: Record<Language, Record<Message, string>> = {
     guideStop: 'أوقفت الإرشاد.',
   },
   fr: {
-    ready: "Basira est prête. Appui long sur l'écran pour parler.",
+    ready: "Bonjour, je suis Basira. Appui long sur l'écran pour parler.",
+    howTo: "Appui long sur l'écran pour parler.",
     notHeard: "Je ne t'ai pas entendu. Appui long, parle, puis relâche quand tu as fini.",
     network: "Je n'arrive pas à joindre le serveur. Vérifie le Wi-Fi et réessaie.",
     server: 'Un problème est survenu, réessaie dans un instant.',

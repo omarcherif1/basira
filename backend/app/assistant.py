@@ -202,6 +202,8 @@ def run_ask(vlm_jpeg: bytes, audio: bytes, audio_name: str, question: str | None
         display_text=answer.get("display") or None,
         guide=guide,
         money=money,
+        place_type=str(answer.get("place_type") or "").strip()[:60] or None,
+        sensitive=bool(answer.get("sensitive")),
         **base,
     )
 

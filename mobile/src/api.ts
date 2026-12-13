@@ -40,11 +40,20 @@ function localFile(uri: string) {
   return new File(uri) as unknown as Blob;
 }
 
+// Jeton du compte (après connexion seulement) : le serveur mémorise alors le dernier lieu.
+// Sans jeton, tout marche pareil, sans mémoire.
+let authToken: string | null = null;
+
+export function setAuthToken(token: string | null) {
+  authToken = token;
+}
+
 async function request(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const headers = { ...(init.headers as Record<string, string>), ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) };
   try {
-    const res = await fetch(`${BACKEND_URL}${path}`, { ...init, signal: controller.signal });
+    const res = await fetch(`${BACKEND_URL}${path}`, { ...init, headers, signal: controller.signal });
     if (!res.ok) throw new ApiError('server', res.status);
     return res;
   } catch (e) {
@@ -180,6 +189,30 @@ export async function transcribe(audioUri: string): Promise<string> {
   form.append('audio', localFile(audioUri));
   const res = await request('/api/transcribe', { method: 'POST', body: form }, REQUEST_TIMEOUT_MS);
   return ((await res.json()).text ?? '') as string;
+}
+
+// Création du compte sur le serveur -> jeton secret (gardé chiffré dans le téléphone, voir account.ts).
+export async function registerAccount(name: string, language: Language, voiceSpeed: string): Promise<string> {
+  const form = new FormData();
+  form.append('name', name || '-');
+  form.append('language', language);
+  form.append('voice_speed', voiceSpeed);
+  const res = await request('/api/auth/register', { method: 'POST', body: form }, 8000);
+  return (await res.json()).token as string;
+}
+
+export type Profile = {
+  name: string;
+  preferred_language: Language;
+  voice_speed: string;
+  last_place: { place_type: string; summary: string | null; created_at: string } | null;
+  welcome: string | null; // « عسلامة أمين. آخر مرة كنت في قاعة درس، البارح. » ou null
+};
+
+// Profil à l'ouverture (avec le jeton) : dernier lieu et phrase d'accueil.
+export async function getProfile(): Promise<Profile> {
+  const res = await request('/api/me', {}, 5000);
+  return res.json();
 }
 
 // Vérifie au démarrage que le backend est joignable.

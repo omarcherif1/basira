@@ -11,17 +11,17 @@ import time
 from collections.abc import Callable
 
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from starlette.datastructures import UploadFile as ReceivedFile  # classe réellement reçue
 
-from app import clients, config, history, money, prefetch, router, stt
+from app import clients, config, db, history, money, prefetch, router, stt
 from app.assistant import listen, repeat_last, run_ask, run_scan
 from app.frame import decode_image, frame_hint
 from app.mock import mock_ask
 from app.guide import OBSTACLES, guide_step
-from app.schemas import AskResponse, CameraSource, ContextTickResponse, GuideTickResponse, Language
+from app.schemas import AskResponse, CameraSource, ContextTickResponse, GuideTickResponse, Language, VoiceSpeed
 
 VERSION = "0.7.0"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -37,9 +37,11 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 if config.MOCK_MODE:
     log.warning("MODE MAQUETTE : aucune VLM_API_KEY dans backend/.env, réponses factices.")
 else:
-    log.info("Mode réel : VLM=%s, STT=%s, secours VLM=%s", config.VLM_MODEL,
-             config.STT_MODEL if config.STT_API_KEY else "non configurée",
-             config.BACKUP_VLM_MODEL if config.GEMINI_API_KEY else "aucun")
+    log.info("Mode réel : VLM principal=%s, puis %s, secours VLM=%s, STT=%s",
+             config.CLAUDE_VLM_MODEL if config.ANTHROPIC_API_KEY else config.VLM_MODEL,
+             config.VLM_MODEL if config.ANTHROPIC_API_KEY else "-",
+             config.BACKUP_VLM_MODEL if config.GEMINI_API_KEY else "aucun",
+             config.STT_MODEL if config.STT_API_KEY else "non configurée")
 
 
 
@@ -114,6 +116,53 @@ def health():
     return {"status": "ok", "version": VERSION, "mock_mode": config.MOCK_MODE}
 
 
+def _require_user(authorization: str | None) -> dict:
+    user = db.user_from_authorization(authorization)
+    if user is None:
+        raise HTTPException(401, "Jeton absent ou inconnu.")
+    return user
+
+
+@app.post("/api/auth/register")
+def auth_register(
+    name: str = Form(..., description="Prénom dit à la création du compte"),
+    language: Language = Form("derja"),
+    voice_speed: VoiceSpeed = Form("normal"),
+):
+    """Crée un compte et renvoie son jeton secret, une seule fois (l'appli le garde chiffré).
+    Pas de mot de passe : sur le téléphone, l'empreinte ou le code déverrouille le jeton."""
+    name = " ".join(name.split())[:40]
+    if not name:
+        raise HTTPException(422, "Prénom vide.")
+    user_id, token = db.create_user(name, language, voice_speed)
+    log.info("Compte créé (id=%s)", user_id)  # jamais le prénom ni le jeton dans le journal
+    return {"user_id": user_id, "token": token}
+
+
+@app.get("/api/me")
+def me(authorization: str | None = Header(None, description="« Bearer <jeton> »")):
+    """Profil à l'ouverture de l'appli : préférences, derniers lieux, objets personnels, phrase d'accueil."""
+    return db.profile(_require_user(authorization))
+
+
+@app.patch("/api/me")
+def me_update(
+    language: Language | None = Form(None),
+    voice_speed: VoiceSpeed | None = Form(None),
+    authorization: str | None = Header(None, description="« Bearer <jeton> »"),
+):
+    user = _require_user(authorization)
+    db.update_prefs(user["id"], language, voice_speed)
+    return db.profile(_require_user(authorization))
+
+
+@app.delete("/api/me")
+def me_delete(authorization: str | None = Header(None, description="« Bearer <jeton> »")):
+    """Supprime le compte et tout ce qui est mémorisé (lieux, objets)."""
+    db.delete_user(_require_user(authorization)["id"])
+    return {"deleted": True}
+
+
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 
 
@@ -178,8 +227,10 @@ class AskInput:
     """
 
     def __init__(self, image, audio, question: str | None, language: str, camera_source: str,
-                 request_id: str | None, session_id: str | None):
+                 request_id: str | None, session_id: str | None, authorization: str | None = None):
         self.start = time.perf_counter()
+        # Compte facultatif : sans jeton (ou jeton inconnu), l'assistant répond quand même, sans mémoire.
+        self.user = _user_or_none(authorization)
         self.steps: dict[str, int] = {}
         if not isinstance(audio, ReceivedFile):
             audio = None  # champ absent ou vide = pas d'audio
@@ -253,7 +304,29 @@ def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] 
     if response.success and check.ok and not config.MOCK_MODE:
         history.add(q.session_id, response.transcript, response.spoken_response, response.display_text,
                     response.language)
+    if q.user and response.success and check.ok:
+        _remember_place(q.user, response)
     return _finish(q, route, response, check, task)
+
+
+def _user_or_none(authorization: str | None) -> dict | None:
+    try:
+        return db.user_from_authorization(authorization)
+    except Exception as exc:  # base indisponible : jamais bloquant pour l'assistant
+        log.warning("Base de données indisponible (%s) : réponse sans mémoire", type(exc).__name__)
+        return None
+
+
+def _remember_place(user: dict, response: AskResponse):
+    """Dernier lieu de l'utilisateur. Jamais si l'image montre une information sensible."""
+    if response.sensitive or response.privacy_mode or not response.place_type:
+        return
+    # La description n'est gardée que si la personne a demandé de décrire le lieu (pas le texte d'une question).
+    summary = response.spoken_response if response.intent in ("place", "describe") else None
+    try:
+        db.save_place(user["id"], response.place_type, summary, response.language)
+    except Exception as exc:
+        log.warning("Lieu non mémorisé (%s)", type(exc).__name__)
 
 
 def _money_local(q: AskInput) -> AskResponse | None:
@@ -285,6 +358,7 @@ def _finish(q: AskInput, route: str, response: AskResponse, check, task: str | N
 _IMAGE_DOC = "Photo JPEG ou PNG (ou rien si request_id)"
 _REQUEST_ID_DOC = "Identifiant d'une photo déjà envoyée à /api/assistant/frame (à la place de image)"
 _SESSION_ID_DOC = "Identifiant de session (un par lancement de l'appli) : les 3 derniers échanges servent de contexte"
+_AUTH_DOC = "Facultatif : « Bearer <jeton> » reçu de /api/auth/register, pour mémoriser le dernier lieu"
 
 
 @app.post("/api/assistant/ask", response_model=AskResponse)
@@ -297,8 +371,10 @@ def assistant_ask(
     camera_source: CameraSource = Form("phone"),
     request_id: str | None = Form(None, description=_REQUEST_ID_DOC),
     session_id: str | None = Form(None, description=_SESSION_ID_DOC),
+    authorization: str | None = Header(None, description=_AUTH_DOC),
 ):
-    return answer_ask(AskInput(image, audio, question, language, camera_source, request_id, session_id), "ask")
+    return answer_ask(AskInput(image, audio, question, language, camera_source, request_id, session_id,
+                               authorization), "ask")
 
 
 @app.post("/api/assistant/ask/stream")
@@ -310,6 +386,7 @@ def assistant_ask_stream(
     camera_source: CameraSource = Form("phone"),
     request_id: str | None = Form(None, description=_REQUEST_ID_DOC),
     session_id: str | None = Form(None, description=_SESSION_ID_DOC),
+    authorization: str | None = Header(None, description=_AUTH_DOC),
 ):
     """Même entrée que /ask, réponse en flux NDJSON (une ligne JSON par événement) :
 
@@ -319,7 +396,7 @@ def assistant_ask_stream(
     - {"type": "error"} : échec inattendu côté serveur.
     S'il n'y a eu aucun « sentence » (image floue, audio non compris…), lire final.spoken_response.
     """
-    q = AskInput(image, audio, question, language, camera_source, request_id, session_id)
+    q = AskInput(image, audio, question, language, camera_source, request_id, session_id, authorization)
     events: queue.Queue = queue.Queue()
 
     def on_sentence(text: str, lang: str):
