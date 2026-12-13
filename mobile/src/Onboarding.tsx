@@ -13,7 +13,7 @@ import { rateOf, setPrefs, type VoiceSpeed } from './prefs';
 import { RECORDING } from './recording';
 import { say, sayNext, stopSpeaking } from './speech';
 import {
-  C, Check, EyeLogo, Fingerprint, Lock, Mic, OutlineButton, PrimaryButton, s, SaysBox, Screen, Shield,
+  C, Check, Fingerprint, Lock, Logo, Mic, OutlineButton, PrimaryButton, s, SaysBox, Screen, Shield,
   Spacer, StepHeader, Title,
 } from './ui';
 
@@ -107,14 +107,14 @@ export default function Onboarding({ onDone, onHaveAccount }: {
 
 // 1 · Bienvenue
 function Welcome({ onCreate, onHaveAccount }: { onCreate: () => void; onHaveAccount: () => void }) {
-  const text = 'مرحبا بيك في بصيرة. باش نعملو حسابك في دقيقة.';
+  const text = 'عسلامة، أنا بصيرة. باش نعملو حسابك في دقيقة.';
   useEffect(() => {
     say(text, 'derja');
   }, []);
   return (
     <Screen top={56}>
       <View style={{ alignItems: 'center', gap: 14, marginTop: 36 }}>
-        <EyeLogo />
+        <Logo size={128} />
         <Text style={{ color: C.text, fontSize: 44, fontWeight: '800' }} accessibilityRole="header">Basira</Text>
         <Text style={{ color: C.accent, fontSize: 30, fontWeight: '700', marginTop: -10 }}>بصيرة</Text>
         <Text style={{ color: C.muted, fontSize: 17, lineHeight: 25, textAlign: 'center', maxWidth: 300 }}>

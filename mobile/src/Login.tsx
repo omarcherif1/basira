@@ -10,7 +10,7 @@ import { authenticate } from './auth';
 import type { Language } from './config';
 import { say } from './speech';
 import {
-  C, DarkButton, EyeLogo, Fingerprint, OutlineButton, PrimaryButton, SafeNote, Screen, Spacer,
+  C, DarkButton, Fingerprint, Logo, OutlineButton, PrimaryButton, SafeNote, Screen, Spacer,
 } from './ui';
 
 const SPOKEN: Record<Language, { hello: (name: string) => string; failed: string }> = {
@@ -91,7 +91,7 @@ export default function Login({ account, onSuccess, onSkip }: {
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <View style={{ paddingTop: 48, paddingHorizontal: 24, gap: 18 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <EyeLogo size={52} ring={3} />
+          <Logo size={56} />
           <View>
             <Text style={{ color: C.text, fontSize: 26, fontWeight: '800' }}>{name ? `Bonjour ${name}` : 'Bonjour'}</Text>
             <Text style={{ color: C.accent, fontSize: 18, fontWeight: '700' }}>{name ? `أهلا ${name}` : 'أهلا'}</Text>

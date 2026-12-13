@@ -20,6 +20,7 @@ import {
   GUIDE_MAX_MS, GUIDE_REPEAT_MS, Language, MAX_FRAME_RETRIES, MIN_SPEECH_MS, SILENCE_DB,
 } from './src/config';
 import { type Account, loadAccount } from './src/account';
+import AssistantHud from './src/AssistantHud';
 import { getFrame, setPhoneCamera, type Frame } from './src/frame';
 import Login from './src/Login';
 import Onboarding from './src/Onboarding';
@@ -40,6 +41,7 @@ type Stage = 'loading' | 'onboarding' | 'login' | 'assistant';
 export default function App() {
   const [stage, setStage] = useState<Stage>('loading');
   const [account, setAccount] = useState<Account | null>(null);
+  const [unlocked, setUnlocked] = useState(false); // prénom affiché seulement après connexion
 
   useEffect(() => {
     loadAccount().then((saved) => {
@@ -48,6 +50,7 @@ export default function App() {
       if (!saved) setStage('onboarding');
       else if (saved.protection === 'none') {
         setPrefs(saved);
+        setUnlocked(true);
         setStage('assistant');
       } else setStage('login');
     });
@@ -60,6 +63,7 @@ export default function App() {
         <Onboarding
           onDone={(created) => {
             setAccount(created);
+            setUnlocked(true);
             setStage('assistant');
           }}
           onHaveAccount={() => setStage('login')}
@@ -75,6 +79,7 @@ export default function App() {
           account={account}
           onSuccess={() => {
             if (account) setPrefs(account); // préférences déverrouillées
+            setUnlocked(true);
             setStage('assistant');
           }}
           // Sans connexion : l'assistant marche quand même, avec les réglages par défaut.
@@ -84,10 +89,10 @@ export default function App() {
       </>
     );
   }
-  return <Assistant />;
+  return <Assistant name={unlocked ? account?.name : undefined} />;
 }
 
-function Assistant() {
+function Assistant({ name }: { name?: string }) {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const recorder = useAudioRecorder(RECORDING);
   const [phase, setPhaseState] = useState<Phase>('idle');
@@ -407,8 +412,6 @@ function Assistant() {
     }
   }
 
-  const statusText = { idle: '', listening: '🎙', thinking: '…', scanning: '🔄', guiding: '🧭' }[phase];
-
   return (
     <View style={styles.screen}>
       {cameraPermission?.granted && (
@@ -427,8 +430,7 @@ function Assistant() {
         onPressOut={finishListening}
         onPress={onTap}
       >
-        <Text style={styles.status}>{statusText}</Text>
-        {lastAnswer !== '' && <Text style={styles.answer}>{lastAnswer}</Text>}
+        <AssistantHud phase={phase} name={name} answer={lastAnswer} />
       </Pressable>
       <StatusBar style="light" />
     </View>
@@ -437,15 +439,5 @@ function Assistant() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#000' },
-  surface: { flex: 1, justifyContent: 'flex-end', padding: 24 },
-  status: { fontSize: 64, color: '#FFD400', textAlign: 'center', marginBottom: 16 },
-  // Texte gros et contrasté pour les personnes malvoyantes.
-  answer: {
-    fontSize: 26,
-    lineHeight: 34,
-    color: '#FFF',
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    padding: 16,
-    borderRadius: 12,
-  },
+  surface: { flex: 1 },
 });

@@ -2,7 +2,7 @@
 // Fond sombre, texte très contrasté, grands boutons (68 à 76 px), chaque libellé en français et en derja.
 // Les icônes sont dessinées avec des formes simples (aucun module d'icônes) et masquées à TalkBack.
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 export const C = {
   bg: '#0E0E12',
@@ -140,16 +140,15 @@ export function DarkButton({ fr, ar, onPress, height = 68, style }: ButtonProps)
 
 // --- Icônes (formes simples, décoratives) ---
 
-export function EyeLogo({ size = 112, ring = 4 }: { size?: number; ring?: number }) {
+// Logo de Basira (assets/logo.jpeg), en tuile arrondie comme une icône d'appli. Décoratif pour TalkBack.
+export function Logo({ size = 112 }: { size?: number }) {
   return (
-    <View
-      importantForAccessibility="no-hide-descendants"
-      style={{ width: size, height: size, borderRadius: size / 2, borderWidth: ring, borderColor: C.accent, alignItems: 'center', justifyContent: 'center' }}
-    >
-      <View style={{ width: size * 0.56, height: size * 0.34, borderRadius: size, borderWidth: Math.max(2, ring - 1), borderColor: C.accent, alignItems: 'center', justifyContent: 'center' }}>
-        <View style={{ width: size * 0.17, height: size * 0.17, borderRadius: size, borderWidth: Math.max(2, ring - 1), borderColor: C.accent }} />
-      </View>
-    </View>
+    <Image
+      source={require('../assets/logo.jpeg')}
+      style={{ width: size, height: size, borderRadius: size * 0.22 }}
+      accessible={false}
+      importantForAccessibility="no"
+    />
   );
 }
 
