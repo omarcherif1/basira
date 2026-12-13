@@ -2,6 +2,9 @@
 
 Prompts génériques : aucun lieu, objet ou scénario codé en dur.
 """
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 LANGUAGE_NAMES = {
     "derja": "derja tunisienne",
     "ar": "arabe standard",
@@ -23,6 +26,11 @@ CORE_RULES = """1. Identifie d'abord le type de lieu.
 6. Si tu n'es pas sûr, dis-le clairement dans ta réponse.
 7. Maximum 2 phrases courtes, 25 mots au plus en tout. Une phrase utile d'abord.
 8. N'invente rien : ne parle que de ce qui est visible dans l'image."""
+
+OTHER_QUESTION_RULE = """Exception aux règles 2 et 8 : question sans rapport avec l'image (météo, température, heure, date, actualité, culture générale, simple conversation) : réponds à LA QUESTION, dans la langue de la question, et ne décris pas l'image ("objects": [], "intent": "question"). Seule exception : un danger très proche sur le passage, signalé en une phrase courte avant la réponse.
+   - Heure ou date : utilise « Date et heure actuelles » donnée plus bas.
+   - Culture générale qui ne change pas : réponds brièvement ; si tu n'es pas sûr, dis-le.
+   - Information en temps réel (météo, température, actualités, prix, résultats sportifs) : dis en une phrase que tu ne peux pas la savoir parce que tu n'as pas accès à internet, sans jamais inventer de chiffre. Exemples : en derja « ما نجّمش نعرف الطقس توّا، ما عنديش إنترنت. » / « Ma nejjemch na3ref etta9s tawa, ma 3andich internet. » ; en français « Je ne peux pas connaître la météo, je n'ai pas accès à internet. »"""
 
 GUIDE_RULE = """Si la personne veut aller vers quelque chose ou le trouver pour faire une action (par exemple sortir = une porte, se laver les mains = un lavabo, s'asseoir = une chaise), remplis "guide" : l'appli va la guider en temps réel vers cette chose. Dans "spoken", dis-lui de te montrer d'abord le lieu : tourner lentement sur elle-même, téléphone devant elle, jusqu'à revenir à sa place. Sinon "guide" vaut null."""
 
@@ -89,7 +97,8 @@ def _join(*sections: str) -> str:
     return "\n\n".join(sections)
 
 
-SYSTEM_PROMPT = _join(INTRO, "Règles :\n" + CORE_RULES + "\n9. " + GUIDE_RULE + "\n10. " + MONEY_RULE,
+SYSTEM_PROMPT = _join(INTRO, "Règles :\n" + CORE_RULES + "\n9. " + GUIDE_RULE + "\n10. " + MONEY_RULE
+                      + "\n11. " + OTHER_QUESTION_RULE,
                       "Détections et conversation :\n" + DETECTIONS_RULE + "\n" + CONVERSATION_RULE,
                       "Langue :\n" + LANGUAGE_RULES, OUTPUT_FORMAT)
 
@@ -117,6 +126,17 @@ SCAN_NOTE = """L'image est une MOSAÏQUE de plusieurs vues prises pendant que la
 
 PROXIMITY_NAMES = {"very_near": "très proche", "near": "proche", "far": "loin"}
 
+_DAYS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+_MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+           "novembre", "décembre"]
+
+
+def now_line() -> str:
+    """Date et heure de Tunisie (horloge du PC), pour répondre à « quelle heure est-il ? » sans API."""
+    now = datetime.now(ZoneInfo("Africa/Tunis"))
+    return (f"Date et heure actuelles en Tunisie : {_DAYS[now.weekday()]} {now.day} {_MONTHS[now.month - 1]} "
+            f"{now.year}, {now.hour} h {now.minute:02d}.")
+
 
 def build_user_prompt(question: str | None, language: str, detections: list[dict] | None = None,
                       scan_note: str | None = None, history: list[dict] | None = None) -> str:
@@ -138,6 +158,8 @@ def build_user_prompt(question: str | None, language: str, detections: list[dict
                           f"confiance {d['confidence']:.2f}" for d in detections)
         lines.append(f"Objets détectés : {items}.")
     if question:
+        if not scan_note:
+            lines.append(now_line())
         lines.append(f"Question de l'utilisateur : {question}")
     else:
         lines.append("Pas de question : décris brièvement ce qui est devant la personne.")
