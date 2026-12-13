@@ -1,5 +1,5 @@
 // Appels au backend (contrat complet dans docs/API.md).
-import { BACKEND_URL, Language, REQUEST_TIMEOUT_MS } from './config';
+import { BACKEND_URL, Language, REQUEST_TIMEOUT_MS, SCAN_TIMEOUT_MS } from './config';
 import { preferredLanguage } from './prefs';
 import { File } from 'expo-file-system';
 import type { Frame } from './frame';
@@ -170,7 +170,7 @@ export async function guideScan(frames: Frame[], guide: Guide, question: string,
   form.append('name', guide.name);
   form.append('language', language);
   form.append('camera_source', frames[0]?.source ?? 'phone');
-  const res = await request('/api/guide/scan', { method: 'POST', body: form }, REQUEST_TIMEOUT_MS);
+  const res = await request('/api/guide/scan', { method: 'POST', body: form }, SCAN_TIMEOUT_MS);
   return res.json();
 }
 

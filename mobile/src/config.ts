@@ -11,6 +11,8 @@ export const PREFERRED_LANGUAGE: Language = 'derja';
 
 // Au-delà, on considère que le réseau ne répond pas.
 export const REQUEST_TIMEOUT_MS = 20000;
+// Tour de la salle : jusqu'à 10 photos envoyées d'un coup, il faut plus de temps.
+export const SCAN_TIMEOUT_MS = 60000;
 
 // Photo floue ou sombre : nombre de nouvelles photos avant d'abandonner.
 export const MAX_FRAME_RETRIES = 2;
