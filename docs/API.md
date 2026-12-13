@@ -65,10 +65,21 @@ Après la transcription, un routeur par **mots-clés** (`backend/app/router.py`,
 | Intention | Exemples | Effet |
 |---|---|---|
 | répète | « عاود », « 3awed », « répète », « redis » (la phrase entière, sans autre mot utile) | relit la dernière réponse de la session, **sans appel au modèle ni photo analysée** ; sans réponse précédente : « ما عندي حتى جواب نعاودو. » |
-| billets | « فلوس », « دينار », « flous », « billet », « argent » | prompt spécialisé dinars, sans détecteur ni historique ; `intent` = `money` |
+| billets | « فلوس », « دينار », « flous », « billet », « argent » | **Money Agent local** (voir ci-dessous), sans appel Groq ; secours : prompt spécialisé dinars ; `intent` = `money` |
 | lecture | « اقرالي », « المكتوب », « a9ra », « lis », « qu'est-ce qui est écrit » | prompt de lecture ; `intent` = `read_text` |
 | lieu | « وصفلي », « البلاصة », « وين انا », « wasfli », « décris », « où suis-je » | prompt de description du lieu ; `intent` = `place` |
 | (autre) | tout le reste | prompt général, avec l'historique de la session |
+
+#### Money Agent (billets, local)
+
+Les questions d'argent sont traitées par un YOLO26n entraîné sur les billets tunisiens (`ml/billets/`, classes `10, 20, 5, 50`), sur le **processeur du PC**, **sans appel Groq** (`backend/app/money.py`).
+- Modèle chargé une fois au démarrage (`best.onnx` si `onnxruntime` est installé, sinon `best.pt`), préchauffé sur une image vide.
+- Détection à confiance 0,25 à 800 px, puis suppression des doublons sans tenir compte de la classe (IoU 0,5) : un billet n'est jamais compté deux fois.
+- Billet **sûr** : confiance ≥ 0,6, boîte qui ne touche pas le bord (sinon billet coupé) et d'au moins 15 % de l'image (sinon trop loin).
+- Réponses : « عندك 30 دينار : ورقة 20 و ورقة 10. », « عندك ورقة 20 دينار. », total sûr puis « فمّا ورقة موش متأكد منها، قرّبها ولا اقلبها. » ; `money` (`notes`, `total`, `unsure`) et `objects` (`banknote 20 TND`, heure, proximité, confiance) remplis.
+- Aucun billet ≥ 0,4 : secours vers le prompt dinars de Groq ; si Groq ne répond pas : « ما نشوفش فلوس، قرّب الورقة للكاميرا. ».
+- `latency_steps.money_model` : temps du modèle (≈ 50 à 80 ms) ; `money` : étape complète.
+- Tester : `backend/.venv/Scripts/python -X utf8 tests/test_money_unit.py` (sans photo ni quota, vérifie aussi qu'une question d'argent ne fait aucun appel Groq) ; sur de vraies photos : `tests/test_money.py` (photos dans `tests/money/` avec `photo.json` `{"total": 30, "billets": [20, 10]}`).
 
 Ordre de priorité : répète > billets > lecture > lieu (« عاود اقرالي » = lecture). Tester : `backend/.venv/Scripts/python tests/test_router.py` (49 phrases) ; latence réelle par intention : `backend/.venv/Scripts/python tests/test_intents.py --pause 40` (serveur lancé, 4 appels au modèle).
 

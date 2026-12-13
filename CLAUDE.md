@@ -44,8 +44,8 @@ Le prompt de base de référence se trouve dans la section 6 de `docs/workflow.m
 
 - **IA :** Qwen3-VL via une API compatible OpenAI (description, lecture de texte, questions) ; YOLO26n (détection générale + fine-tuning billets TND) ; Whisper via une API compatible OpenAI (reconnaissance vocale).
 - **Stockage :** SQLite, images jamais conservées par défaut.
-- Structure de `backend/app/` (à plat, un fichier par brique) : `main.py` (routes FastAPI), `schemas.py` (contrat d'API, reporté dans `docs/API.md`), `config.py` (.env), `frame.py` (Frame Agent OpenCV), `prompts.py`, `vlm.py` (client VLM), `stt.py` (Whisper), `assistant.py` (pipeline réel), `spatial.py`, `mock.py` (maquette), `detector.py` (YOLOE-26 local, vocabulaire ouvert) `guide.py` (guidage temps réel `/api/guide/tick` : détecteur seul, sans VLM ni quota) et `prefetch.py` (photo envoyée dès l'appui sur `/api/assistant/frame`, reliée à l'audio par `request_id`, en mémoire seulement).
-- **Modèles gratuits uniquement** : VLM = Groq `qwen/qwen3.8-27b` (quota ≈ 2 questions photo/min), STT = Groq Whisper, détecteur = YOLOE sur la carte graphique du PC. Le VLM choisit la cible du guidage (`guide.target`) une seule fois ; la boucle n'utilise que le détecteur.
+- Structure de `backend/app/` (à plat, un fichier par brique) : `main.py` (routes FastAPI), `schemas.py` (contrat d'API, reporté dans `docs/API.md`), `config.py` (.env), `frame.py` (Frame Agent OpenCV), `prompts.py`, `vlm.py` (client VLM), `stt.py` (Whisper), `assistant.py` (pipeline réel), `spatial.py`, `mock.py` (maquette), `detector.py` (YOLOE-26 local, vocabulaire ouvert), `money.py` (**Money Agent local** : YOLO26n entraîné sur les billets TND, `ml/billets/`, sur le processeur, sans appel Groq ; secours Groq seulement si aucun billet ≥ 0,4), `guide.py` (guidage temps réel `/api/guide/tick` : détecteur seul, sans VLM ni quota) et `prefetch.py` (photo envoyée dès l'appui sur `/api/assistant/frame`, reliée à l'audio par `request_id`, en mémoire seulement).
+- **Modèles gratuits uniquement** : VLM = Groq `qwen/qwen3.8-27b` (quota ≈ 2 questions photo/min), STT = Groq Whisper, détecteur = YOLOE sur la carte graphique du PC, billets = YOLO26n local sur le processeur (aucun quota). Le VLM choisit la cible du guidage (`guide.target`) une seule fois ; la boucle n'utilise que le détecteur.
 - Lancer : `cd backend && .venv/Scripts/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app` (sans `--reload-dir app`, le rechargement surveille `.venv` et se bloque).
 - Tester le modèle sur des photos : `backend/.venv/Scripts/python tests/test_vlm.py` (photos dans `tests/photos/`).
 - Images redimensionnées à 1024 px (côté le plus long) avant l'envoi au VLM.
@@ -56,7 +56,7 @@ Le prompt de base de référence se trouve dans la section 6 de `docs/workflow.m
 
 - **P0 :** interaction vocale multilingue, guidage au cadrage (flou, sombre, coupé), description de scène + Mode Lieu, lecture de texte arabe/français, reconnaissance des billets en dinars.
 - **P1 :** Context Agent, Mode Sécurité, mode confidentiel, heures d'horloge + son stéréo + vibrations, « Mes objets », mémoire.
-- **Perspectives (hors hackathon) :** lunettes connectées + bascule, entraînement YOLO sur les billets, « Mes objets », mémoire, Depth Anything, hors ligne, orchestrateur LangGraph.
+- **Perspectives (hors hackathon) :** lunettes connectées + bascule, « Mes objets », mémoire, Depth Anything, hors ligne, orchestrateur LangGraph.
 - **P2 :** profondeur détaillée, hors ligne (TFLite), préférences avancées.
 
 **Jamais de P1 tant que le P0 ne marche pas de bout en bout sur le téléphone.** Premier jalon : question vocale → photo → description → réponse vocale.

@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from starlette.datastructures import UploadFile as ReceivedFile  # classe réellement reçue
 
-from app import clients, config, history, prefetch, router
+from app import clients, config, history, money, prefetch, router
 from app.assistant import listen, repeat_last, run_ask, run_scan
 from app.frame import decode_image, frame_hint
 from app.mock import mock_ask
@@ -52,7 +52,20 @@ def _warm_up_detector():
         log.warning("Détecteur indisponible, guidage désactivé : %s", exc)
 
 
-threading.Thread(target=_warm_up_detector, daemon=True).start()
+def _load_money_agent():
+    try:
+        money.load()
+    except Exception as exc:  # fichiers absents : les questions d'argent passent au prompt dinars de Groq
+        log.warning("Money Agent indisponible, secours Groq pour les billets : %s", exc)
+
+
+def _warm_up():
+    # L'un après l'autre : deux imports d'ultralytics en parallèle se bloquent (verrou d'import de torchvision).
+    _warm_up_detector()
+    _load_money_agent()
+
+
+threading.Thread(target=_warm_up, daemon=True).start()
 
 
 def _prepare_detector(labels: list[str]):
@@ -191,6 +204,8 @@ def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] 
                                spoken_response=spoken, display_text=display)
     elif config.MOCK_MODE:
         response = mock_ask(q.question, bool(q.audio), q.language, q.camera_source)
+    elif task == "money" and (response := _money_local(q)) is not None:
+        pass  # billets reconnus en local : aucun appel Groq
     else:
         # Positions mesurées par YOLOE : déjà calculées pendant que la personne parlait, sinon lancées
         # maintenant. Dans les deux cas, la question attend le détecteur 0,5 s au plus.
@@ -203,10 +218,22 @@ def answer_ask(q: AskInput, route: str, on_sentence: Callable[[str, str], None] 
                            on_sentence=on_sentence, detections=detections,
                            # Prompts spécialisés : une seule question, sans l'historique.
                            history=None if task else history.get(q.session_id), task=task)
-        if response.success:
-            history.add(q.session_id, response.transcript, response.spoken_response, response.display_text,
-                        response.language)
+        if task == "money" and not response.success and "money" in q.steps:
+            # Secours Groq indisponible (quota…) : on dit ce que le modèle local a vu, c'est-à-dire rien.
+            response = money.nothing_seen(q.question, q.language, q.camera_source, q.steps)
+    if response.success and check.ok and not config.MOCK_MODE:
+        history.add(q.session_id, response.transcript, response.spoken_response, response.display_text,
+                    response.language)
     return _finish(q, route, response, check, task)
+
+
+def _money_local(q: AskInput) -> AskResponse | None:
+    """Money Agent local (YOLO billets, processeur). None : aucun billet >= 0,4, ou agent indisponible."""
+    try:
+        return money.answer(q.frame.img, q.question, q.language, q.camera_source, q.steps)
+    except Exception as exc:
+        log.warning("Money Agent en échec, secours Groq : %s", exc)
+        return None
 
 
 def _finish(q: AskInput, route: str, response: AskResponse, check, task: str | None = None) -> AskResponse:

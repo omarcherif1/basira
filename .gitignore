@@ -39,6 +39,7 @@ ios/
 
 # --- ML : poids et datasets (trop lourds pour git) ---
 *.pt
+!ml/billets/best.pt
 *.onnx
 *.engine
 ml/data/
