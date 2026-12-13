@@ -31,6 +31,8 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir 
 | POST | `/api/guide/tick` | ✅ guidage temps réel (détecteur local YOLOE, sans quota) |
 | POST | `/api/context/tick` | 🟡 squelette (P1), renvoie toujours `event: "none"` |
 | POST | `/api/transcribe` | ✅ transcription seule (prénom à la création du compte) |
+| POST | `/api/auth/register` | ✅ création du compte (base SQLite) -> jeton secret |
+| GET / PATCH / DELETE | `/api/me` | ✅ profil, derniers lieux, phrase d'accueil ; préférences ; suppression du compte |
 
 ### GET /api/health
 
@@ -251,6 +253,21 @@ curl http://localhost:8000/api/transcribe -F "audio=@voix.m4a"
 
 Réponse : `{"text": "..."}` (texte vide si rien n'est entendu). En mode maquette : `{"text": "Amine"}`. Erreur de Whisper : 503. Le texte n'est jamais journalisé (seulement `heard: true/false`).
 
+### Compte et mémoire (base SQLite)
+
+Base `backend/data/basira.db` (ignorée par git, chemin modifiable avec `BASIRA_DB`), code dans `backend/app/db.py`. Tables : `users`, `places` (5 derniers lieux), `personal_objects` (table prête, fonction en perspective).
+
+- `POST /api/auth/register` (formulaire : `name`, `language`, `voice_speed` = `slow` | `normal` | `fast`) -> `{"user_id": 1, "token": "..."}`. Le jeton n'est donné qu'une fois ; la base n'en garde que l'empreinte SHA-256. Pas de mot de passe : sur le téléphone, l'empreinte ou le code déverrouille le jeton.
+- En-tête `Authorization: Bearer <jeton>` sur `/api/assistant/ask` et `/ask/stream` (facultatif) : après une réponse réussie, le type de lieu (`place_type`) est mémorisé, avec la description si la personne a demandé de décrire le lieu. Jamais l'image, l'audio, le texte de la question, ni une réponse `sensitive: true`. Un jeton absent ou inconnu ne bloque jamais l'assistant (réponse normale, sans mémoire).
+- `GET /api/me` -> `name`, `preferred_language`, `voice_speed`, `last_place`, `recent_places`, `personal_objects`, `welcome` (« عسلامة أمين، أنا بصيرة. آخر مرة كنت في قاعة حاسوب، اليوم. », ou `null`). `PATCH /api/me` (formulaire : `language`, `voice_speed`) change les préférences. `DELETE /api/me` supprime le compte et tout ce qui est mémorisé. Sans jeton valide : 401.
+
+```bash
+curl -X POST http://localhost:8000/api/auth/register -F name=Amine -F language=fr
+curl http://localhost:8000/api/me -H "Authorization: Bearer <jeton>"
+```
+
+Nouveaux champs de la réponse de `/ask` : `place_type` (type de lieu, dans la langue de la réponse) et `sensitive`.
+
 ## Frame Agent (cadrage)
 
 Avant tout appel au modèle (< 50 ms, OpenCV) :
@@ -295,6 +312,7 @@ Pour un 422, le détail est dans `detail`. Sur toute erreur, le mobile doit dire
 | Clé invalide (401) | immédiat (< 1 s) |
 | Serveur injoignable | 3 s au plus (connexion) |
 | Pas de réponse du VLM / de Whisper | `VLM_TIMEOUT` = 10 s / `STT_TIMEOUT` = 6 s (en streaming : 10 s sans nouveau morceau) |
+| Claude indisponible (si `ANTHROPIC_API_KEY`) | erreur, quota, réseau ou refus avant la première phrase : la même question passe à Groq (puis Gemini), sans rien dire de plus |
 | Quota Groq (429) | nouvelle tentative seulement si `retry-after` < 2 s (une seule) ; sinon **secours Gemini** (`gemini-3.5-flash-lite`, si `GEMINI_API_KEY` est remplie) ; sinon, tout de suite : « استنى شوية وعاود. » |
 | Groq injoignable ou erreur 5xx | même secours Gemini, s'il est configuré |
 | Modèle déjà occupé par une autre question | la question attend son tour (4 s au plus, une seule en attente) ; sinon, tout de suite : « استنى شوية وعاود. » |
@@ -326,4 +344,4 @@ Ne pas fixer l'en-tête `Content-Type` à la main : `fetch` ajoute lui-même la 
 
 ## Confidentialité
 
-Les images et l'audio sont lus en mémoire puis oubliés : rien n'est écrit sur disque et rien n'est journalisé, à part l'intention, la langue, la source et la latence.
+Les images et l'audio sont lus en mémoire puis oubliés : rien n'est écrit sur disque et rien n'est journalisé, à part l'intention, la langue, la source et la latence. La base SQLite ne contient que le compte (prénom, préférences, empreinte du jeton) et les 5 derniers types de lieu : `DELETE /api/me` efface tout.

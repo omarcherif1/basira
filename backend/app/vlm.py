@@ -1,6 +1,7 @@
-"""Client du modèle vision-langage (Qwen3-VL) via une API compatible OpenAI.
+"""Client du modèle vision-langage.
 
-Changer de fournisseur = changer VLM_BASE_URL / VLM_API_KEY / VLM_MODEL dans .env.
+Ordre : Claude (si ANTHROPIC_API_KEY) -> Groq (VLM_BASE_URL / VLM_MODEL, API compatible OpenAI)
+-> Gemini (si GEMINI_API_KEY). Chaque modèle ne sert que si le précédent est indisponible.
 """
 import base64
 import json
@@ -8,6 +9,7 @@ import logging
 import re
 from collections.abc import Callable
 
+import anthropic
 from openai import APIConnectionError, InternalServerError, OpenAI, RateLimitError
 
 from app import config
@@ -17,6 +19,7 @@ from app.prompts import build_user_prompt, system_prompt
 log = logging.getLogger("basira")
 _client: OpenAI | None = None
 _backup: OpenAI | None = None
+_claude: anthropic.Anthropic | None = None
 
 
 def _get_client() -> OpenAI:
@@ -31,6 +34,67 @@ def _get_backup() -> OpenAI | None:
     if _backup is None and config.GEMINI_API_KEY:
         _backup = make_client(config.BACKUP_VLM_BASE_URL, config.GEMINI_API_KEY, config.VLM_TIMEOUT)
     return _backup
+
+
+def _get_claude() -> anthropic.Anthropic | None:
+    global _claude
+    if _claude is None and config.ANTHROPIC_API_KEY:
+        # Pas de nouvelle tentative : si Claude ne répond pas, Groq prend le relais tout de suite.
+        _claude = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY, base_url=config.CLAUDE_BASE_URL or None,
+                                      max_retries=0,
+                                      timeout=anthropic.Timeout(30.0, connect=5.0, read=config.VLM_TIMEOUT))
+    return _claude
+
+
+class ClaudeUnavailable(Exception):
+    """Claude n'a pas répondu (erreur, quota, réseau, refus) avant d'avoir dit quoi que ce soit."""
+
+
+def _ask_claude(client, jpeg, question, language, scan_note, on_sentence, detections, history, task) -> dict:
+    """Même question à Claude (Messages API). Réflexion coupée (« between_tools ») : réponse plus rapide."""
+    spoken_any = False
+    text = ""
+    splitter = SentenceSplitter()
+    try:
+        with client.beta.messages.stream(
+            model=config.CLAUDE_VLM_MODEL,
+            max_tokens=config.CLAUDE_MAX_TOKENS,
+            thinking={"type": "between_tools"},
+            # Le prompt système (identique d'une question à l'autre) est mis en cache : moins cher, plus rapide.
+            system=[{"type": "text", "text": system_prompt(task), "cache_control": {"type": "ephemeral"}}],
+            messages=[{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                             "data": base64.b64encode(jpeg).decode()}},
+                {"type": "text", "text": build_user_prompt(question, language, detections, scan_note, history)},
+            ]}],
+            # Refus du modèle (filtres de sécurité) : l'API relance elle-même la question sur un autre modèle Claude.
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+        ) as stream:
+            for chunk in stream.text_stream:
+                text += chunk
+                if on_sentence is None:
+                    continue
+                partial, closed = spoken_so_far(text)
+                if partial is None:
+                    continue
+                lang = _language_so_far(text) or language
+                for sentence in splitter.feed(partial, closed):
+                    spoken_any = True
+                    on_sentence(sentence, lang)
+            final = stream.get_final_message()
+    except anthropic.APIError as exc:
+        if spoken_any:
+            raise  # une partie de la réponse a déjà été dite : pas de deuxième réponse par-dessus
+        raise ClaudeUnavailable(type(exc).__name__) from exc
+    usage = final.usage
+    log.info("Claude tokens : %d entrée (+%d en cache) + %d sortie", usage.input_tokens,
+             usage.cache_read_input_tokens or 0, usage.output_tokens)  # jamais le contenu
+    if final.stop_reason == "refusal" and not spoken_any:
+        raise ClaudeUnavailable("refusal")
+    if final.stop_reason == "max_tokens":
+        log.warning("Réponse Claude coupée par CLAUDE_MAX_TOKENS=%d", config.CLAUDE_MAX_TOKENS)
+    return parse_answer(text)
 
 
 def _create_with_retry(**kwargs):
@@ -63,6 +127,13 @@ def ask_vlm(jpeg: bytes, question: str | None, language: str, scan_note: str | N
     steps : reçoit « vlm_queue », l'attente dans la file en ms.
     """
     with VLM_GATE.slot(steps):
+        claude = _get_claude()
+        if claude is not None:
+            try:
+                return _ask_claude(claude, jpeg, question, language, scan_note, on_sentence, detections,
+                                   history, task)
+            except ClaudeUnavailable as exc:
+                log.warning("Claude indisponible (%s) : relais Groq", exc)
         return _ask(jpeg, question, language, scan_note, on_sentence, detections, history, task)
 
 

@@ -90,11 +90,12 @@ class FakeGroq(BaseHTTPRequestHandler):
 
 
 def setup(**overrides):
-    # Pas de secours Gemini par défaut (même si backend/.env en a une) : aucun appel réel pendant les tests.
-    for key, value in {**REAL, "GEMINI_API_KEY": "", **overrides}.items():
+    # Ni Claude ni secours Gemini par défaut (même si backend/.env a leurs clés) : aucun appel réel.
+    for key, value in {**REAL, "GEMINI_API_KEY": "", "ANTHROPIC_API_KEY": "", **overrides}.items():
         setattr(config, key, value)
     vlm._client = None  # recréés avec la nouvelle configuration
     vlm._backup = None
+    vlm._claude = None
     stt._client = None
 
 
@@ -144,6 +145,9 @@ def main():
                                          "BACKUP_VLM_BASE_URL": f"{fake}/429-31/v1"}, {}, False, 1, ("429-31", 1), BUSY),
         ("réseau coupé -> secours répond", {"VLM_BASE_URL": "http://127.0.0.1:9/v1", "GEMINI_API_KEY": "test",
                                             "BACKUP_VLM_BASE_URL": f"{fake}/secours/v1"}, {}, True, 3.5, ("secours", 2)),
+        # Claude principal (si sa clé est là) : injoignable -> Groq répond.
+        ("Claude injoignable -> Groq répond", {"ANTHROPIC_API_KEY": "test", "CLAUDE_BASE_URL": "http://127.0.0.1:9",
+                                               "VLM_BASE_URL": f"{fake}/secours/v1"}, {}, True, 3.5, ("secours", 3)),
     ]
     failures = 0
     with TestClient(app) as client:
